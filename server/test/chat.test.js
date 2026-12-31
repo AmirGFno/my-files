@@ -697,3 +697,42 @@ test('delete_message: the sender or the owner can remove a message; others canno
 
   [owner, guest, bystander, late].forEach((x) => x.ws.close());
 });
+
+test('deleted-room tombstones survive a server restart when a tombstone file is set', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tomb-'));
+  const file = path.join(dir, 'deleted-rooms.json');
+  const port1 = PORT + 3000;
+  const url1 = `ws://127.0.0.1:${port1}`;
+
+  let first = createChatServer({ port: port1, host: '127.0.0.1', tombstoneFile: file });
+  let deletedId;
+  try {
+    const owner = await joinAs('Persist', url1);
+    const { roomId, ownerToken } = await createOwnedRoom(owner);
+    deletedId = roomId;
+    send(owner.ws, { type: 'delete_room', roomId, ownerToken });
+    await next(owner.ws, 'room_deleted');
+    owner.ws.close();
+  } finally {
+    await new Promise((resolve) => first.close(resolve));
+  }
+  assert.ok(fs.readFileSync(file, 'utf8').includes(deletedId));
+
+  // A fresh server (empty RAM) reads the file and still refuses the old room id.
+  const second = createChatServer({ port: port1, host: '127.0.0.1', tombstoneFile: file });
+  try {
+    const client = await joinAs('AfterRestart', url1);
+    send(client.ws, { type: 'list_rooms' });
+    const list = await next(client.ws, 'rooms');
+    assert.ok(list.deletedRoomIds.includes(deletedId));
+    send(client.ws, { type: 'create_room', name: 'again', restoreRoomId: deletedId });
+    assert.match((await next(client.ws, 'error')).message, /was deleted/);
+    client.ws.close();
+  } finally {
+    await new Promise((resolve) => second.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

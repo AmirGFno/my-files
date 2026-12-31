@@ -6,6 +6,8 @@
 // routing) and send encrypted message envelopes. The server only stores and
 // relays those envelopes. It never logs message or key material.
 
+const fs = require('fs');
+const path = require('path');
 const { randomUUID, randomBytes, timingSafeEqual } = require('crypto');
 const { WebSocketServer } = require('ws');
 
@@ -47,10 +49,32 @@ function isBase64Bounded(value, maxChars) {
  * @param {{port?: number, host?: string}} options
  * @returns {WebSocketServer}
  */
+/** Reads saved room tombstones. A missing or damaged file means none. */
+function loadTombstones(file) {
+  if (!file) return [];
+  try {
+    const list = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return Array.isArray(list)
+      ? list.filter((id) => typeof id === 'string' && ROOM_ID_PATTERN.test(id))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Writes tombstones atomically (temp file, then rename) so a crash never leaves half a file. */
+function saveTombstones(file, ids) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify([...ids]));
+  fs.renameSync(tmp, file);
+}
+
 function createChatServer({
   port = 8080,
   host = '0.0.0.0',
   roomCipherBudget = MAX_ROOM_CIPHERTEXT_CHARS,
+  tombstoneFile = null,
 } = {}) {
   // clientId -> { ws, name, publicKey, roomId }
   const clients = new Map();
@@ -63,8 +87,19 @@ function createChatServer({
   const rooms = new Map();
   // Ids of rooms deleted by their owner. Sent to every client on connect and on
   // list_rooms, so members who were offline learn about the deletion. RAM only.
-  const deletedRoomIds = new Set();
+  const deletedRoomIds = new Set(loadTombstones(tombstoneFile));
   const MAX_TOMBSTONES = 5000;
+  function rememberDeletedRoom(id) {
+    addTombstone(deletedRoomIds, id);
+    if (tombstoneFile) {
+      try {
+        saveTombstones(tombstoneFile, deletedRoomIds);
+      } catch (err) {
+        // Keep serving: the deletion still holds for this run, it just will not survive a restart.
+        console.error('Could not save deleted-room list:', err.message);
+      }
+    }
+  }
 
   const wss = new WebSocketServer({ port, host, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
@@ -311,7 +346,7 @@ function createChatServer({
           room.members.clear();
           room.messages = [];
           rooms.delete(room.id);
-          addTombstone(deletedRoomIds, room.id);
+          rememberDeletedRoom(room.id);
           return broadcastAll({ type: 'room_deleted', roomId: room.id });
         }
 
@@ -567,6 +602,9 @@ module.exports = { createChatServer };
 if (require.main === module) {
   const port = Number(process.env.PORT) || 8080;
   const host = process.env.HOST || '0.0.0.0';
-  createChatServer({ port, host });
-  console.log(`Chat server listening on ws://${host}:${port} (in-memory only)`);
+  // Rooms and messages stay in memory. Only the list of deleted room ids is saved,
+  // so a restarted server still refuses to restore rooms that were deleted.
+  const tombstoneFile = process.env.TOMBSTONE_FILE || path.join(__dirname, 'data', 'deleted-rooms.json');
+  createChatServer({ port, host, tombstoneFile });
+  console.log(`Chat server listening on ws://${host}:${port} (messages in memory; deleted-room list in ${tombstoneFile})`);
 }
