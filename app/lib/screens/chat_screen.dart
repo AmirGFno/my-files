@@ -130,12 +130,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _snack(S.t('fileTooLarge'));
       return;
     }
-    final Uint8List? bytes;
-    try {
-      bytes = picked.bytes;
-    } catch (_) {
-      bytes = null;
-    }
+    final Uint8List? bytes = picked.bytes;
     if (bytes == null) {
       _snack(S.t('fileReadFailed'));
       return;
