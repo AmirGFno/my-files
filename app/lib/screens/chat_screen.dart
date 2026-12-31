@@ -283,6 +283,22 @@ class _ChatScreenState extends State<ChatScreen> {
       _snack(S.t('fileTooLarge'));
       return;
     }
+    // Warn before sending: show the name and size, and confirm.
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(S.t('confirmSendFileTitle')),
+        content: Text(S.t('confirmSendFileBody', {
+          'name': _safeName(picked.name),
+          'size': formatFileSize(bytes.length),
+        })),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(S.t('cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(S.t('confirmSend'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
     final reply = _replyTo;
     setState(() {
       _busy = true;
@@ -359,7 +375,7 @@ class _ChatScreenState extends State<ChatScreen> {
       position: RelativeRect.fromRect(position & const Size(1, 1), Offset.zero & overlay.size),
       color: p.card,
       elevation: p.dark ? 0 : 10,
-      shadowColor: p.dark ? p.glow : const Color(0x332563EB),
+      shadowColor: p.glow,
       constraints: const BoxConstraints(minWidth: 210, maxWidth: 240),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),

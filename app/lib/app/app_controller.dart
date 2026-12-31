@@ -50,6 +50,7 @@ class AppController extends ChangeNotifier {
   String? host;
   String? name;
 
+  /// One of 'hacker', 'clean', 'purple'.
   String theme = 'clean';
   String language = 'fa';
 
@@ -75,7 +76,16 @@ class AppController extends ChangeNotifier {
   /// Background id for the current theme.
   String get chatBackground => chatBackgrounds[theme] ?? defaultChatBackground(theme);
 
-  static String defaultChatBackground(String theme) => theme == 'hacker' ? 'matrix' : 'dots';
+  static String defaultChatBackground(String theme) {
+    switch (theme) {
+      case 'hacker':
+        return 'matrix';
+      case 'purple':
+        return 'gradient';
+      default:
+        return 'dots';
+    }
+  }
 
   Future<void> init() async {
     final saved = await _store.load();
@@ -83,7 +93,7 @@ class AppController extends ChangeNotifier {
     language = saved.language;
     S.setLanguage(language);
     font = await _store.loadFont();
-    for (final t in const ['hacker', 'clean']) {
+    for (final t in const ['hacker', 'clean', 'purple']) {
       final bg = await _store.loadChatBackground(t);
       if (bg != null) chatBackgrounds[t] = bg;
     }
@@ -100,10 +110,7 @@ class AppController extends ChangeNotifier {
       return;
     }
 
-    if (LocalHost.supported) {
-      final ip = await localHost.preferredLanIp();
-      localAddress = ip == null ? null : 'ws://$ip:${LocalHost.port}';
-    }
+    await _refreshLocalAddress();
 
     if (host != null && name != null) {
       await connectWith(host!, name!);
@@ -122,6 +129,14 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Address other devices should use to reach this machine's server.
+  Future<void> _refreshLocalAddress() async {
+    if (!LocalHost.supported) return;
+    final ip = await localHost.preferredLanIp();
+    final port = localHost.activePort ?? LocalHost.defaultPort;
+    localAddress = ip == null ? null : 'ws://$ip:$port';
+  }
+
   /// Adds the ws:// scheme when the user typed only host:port.
   static String normalizeUrl(String raw) {
     final value = raw.trim();
@@ -132,7 +147,7 @@ class AppController extends ChangeNotifier {
   /// Connects and joins. Saves the address and name only on success.
   /// Returns the error message, or null on success.
   Future<String?> connectWith(String rawHost, String userName) async {
-    final url = normalizeUrl(rawHost);
+    var url = normalizeUrl(rawHost);
     phase = Phase.connecting;
     error = null;
     progress = null;
@@ -141,7 +156,10 @@ class AppController extends ChangeNotifier {
       if (LocalHost.supported && await localHost.isThisMachine(url)) {
         progress = S.t('startingLocalServer');
         notifyListeners();
-        await localHost.ensureRunning();
+        // The local server may run on another port (busy default port).
+        final port = await localHost.ensureRunning();
+        url = Uri.parse(url).replace(port: port).toString();
+        await _refreshLocalAddress();
       }
       progress = null;
       await ws.connect(url, userName, crypto.publicKeyB64);
