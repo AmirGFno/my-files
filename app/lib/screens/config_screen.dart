@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
 import '../services/settings_store.dart';
+import '../theme/palette.dart';
 import '../widgets/app_background.dart';
+import '../widgets/chat_backgrounds.dart';
 
 /// Server address, name, theme and language.
 ///
@@ -124,6 +126,32 @@ class _ConfigScreenState extends State<ConfigScreen> {
                           app.setLanguage(selection.first);
                         },
                       ),
+                      const SizedBox(height: 20),
+                      Text(S.t('appearance'), style: TextStyle(color: p.textMuted)),
+                      const SizedBox(height: 6),
+                      _PickerRow(
+                        label: S.t('chatBackgroundLabel'),
+                        value: app.chatBackground,
+                        options: {
+                          for (final id in app.isHacker ? kHackerBackgrounds : kCleanBackgrounds)
+                            id: S.t('bg_$id'),
+                        },
+                        palette: p,
+                        onChanged: app.setChatBackground,
+                      ),
+                      const SizedBox(height: 10),
+                      _PickerRow(
+                        label: S.t('fontLabel'),
+                        value: app.font,
+                        options: {
+                          'auto': S.t('fontAuto'),
+                          'Vazirmatn': S.t('fontVazirmatn'),
+                          'Inter': S.t('fontInter'),
+                          'JetBrainsMono': S.t('fontJetBrains'),
+                        },
+                        palette: p,
+                        onChanged: app.setFont,
+                      ),
                       const SizedBox(height: 24),
                       FilledButton(
                         onPressed: busy ? null : _submit,
@@ -157,3 +185,44 @@ class _ConfigScreenState extends State<ConfigScreen> {
     );
   }
 }
+
+/// A labeled dropdown used for the background and font choices.
+class _PickerRow extends StatelessWidget {
+  const _PickerRow({
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.palette,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String value;
+  final Map<String, String> options;
+  final Palette palette;
+  final Future<void> Function(String value) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    // Keep the current value selectable even if it is not in the list.
+    final current = options.containsKey(value) ? value : options.keys.first;
+    return InputDecorator(
+      decoration: InputDecoration(labelText: label, contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4)),
+      child: DropdownButton<String>(
+        value: current,
+        isExpanded: true,
+        underline: const SizedBox.shrink(),
+        dropdownColor: palette.card,
+        style: TextStyle(color: palette.text),
+        items: [
+          for (final entry in options.entries)
+            DropdownMenuItem<String>(value: entry.key, child: Text(entry.value)),
+        ],
+        onChanged: (next) {
+          if (next != null) onChanged(next);
+        },
+      ),
+    );
+  }
+}
+

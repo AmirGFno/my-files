@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../i18n/strings.dart';
 
 /// Decryption state of one message in the chat.
@@ -24,6 +26,21 @@ class ReplyRef {
   final String snippet;
 
   Map<String, dynamic> toJson() => {'id': id, 'senderName': senderName, 'snippet': snippet};
+}
+
+/// A file sent inside a message. Bytes live only in memory.
+class FileRef {
+  const FileRef({required this.name, required this.mime, required this.size, required this.bytes});
+
+  final String name;
+  final String mime;
+  final int size;
+  final Uint8List bytes;
+
+  String get extension {
+    final dot = name.lastIndexOf('.');
+    return dot < 0 || dot == name.length - 1 ? '' : name.substring(dot + 1).toLowerCase();
+  }
 }
 
 /// One encrypted message as received from the host, plus its decrypted text.
@@ -60,7 +77,11 @@ class ChatItem {
 
   ItemState state = ItemState.pending;
   String? text;
+  FileRef? file;
   ReplyRef? replyTo;
+
+  /// Hidden only on this device (not sent anywhere).
+  bool hiddenHere = false;
 
   /// Only set on messages this device sent.
   SendStatus? sendStatus;
@@ -86,4 +107,43 @@ String localDigits(String value) {
     out = out.replaceAll(latin[i], persian[i]);
   }
   return out;
+}
+
+/// Best-effort MIME type from a file name (used only for display and preview).
+String mimeForName(String name) {
+  final dot = name.lastIndexOf('.');
+  final ext = dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
+  return switch (ext) {
+    'png' => 'image/png',
+    'jpg' || 'jpeg' => 'image/jpeg',
+    'gif' => 'image/gif',
+    'webp' => 'image/webp',
+    'bmp' => 'image/bmp',
+    'pdf' => 'application/pdf',
+    'txt' || 'log' || 'csv' => 'text/plain',
+    'md' => 'text/markdown',
+    'json' => 'application/json',
+    'zip' => 'application/zip',
+    'mp3' => 'audio/mpeg',
+    'wav' => 'audio/wav',
+    'ogg' => 'audio/ogg',
+    'mp4' => 'video/mp4',
+    'mkv' => 'video/x-matroska',
+    _ => 'application/octet-stream',
+  };
+}
+
+/// Extensions shown as text in the preview dialog.
+const Set<String> kTextExtensions = {
+  'txt', 'md', 'log', 'csv', 'json', 'xml', 'yaml', 'yml', 'ini', 'cfg', 'html', 'css', 'js', 'ts', 'py', 'dart', 'sh', 'bat',
+};
+
+/// Extensions shown as an image in the bubble and lightbox.
+const Set<String> kImageExtensions = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
+
+/// Human-readable size: `512 B`, `12.5 KB`, `1.00 MB` (Persian digits in fa).
+String formatFileSize(int bytes) {
+  if (bytes < 1024) return localDigits('$bytes B');
+  if (bytes < 1024 * 1024) return localDigits('${(bytes / 1024).toStringAsFixed(1)} KB');
+  return localDigits('${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB');
 }

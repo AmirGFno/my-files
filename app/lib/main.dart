@@ -45,7 +45,7 @@ class _LocalChatAppState extends State<LocalChatApp> {
           return MaterialApp(
             title: S.t('appTitle'),
             debugShowCheckedModeBanner: false,
-            theme: c.palette.toThemeData(),
+            theme: c.palette.toThemeData(c.resolvedFont),
             // Smoothly animate theme switches.
             builder: (context, child) => AnimatedTheme(
               data: Theme.of(context),

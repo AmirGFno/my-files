@@ -53,17 +53,40 @@ class AppController extends ChangeNotifier {
   String theme = 'clean';
   String language = 'fa';
 
+  /// Font choice: 'auto' follows the theme and language.
+  String font = 'auto';
+
+  /// Chat background per theme (ids are listed in chat_backgrounds.dart).
+  final Map<String, String> chatBackgrounds = {};
+
   /// Windows only: this machine's address for other devices, e.g. ws://192.168.1.50:8080.
   String? localAddress;
 
   Palette get palette => Palette.of(theme);
   bool get isHacker => theme == 'hacker';
 
+  /// Font family actually used by the app.
+  String get resolvedFont {
+    if (font != 'auto') return font;
+    if (isHacker) return 'JetBrainsMono';
+    return language == 'fa' ? 'Vazirmatn' : 'Inter';
+  }
+
+  /// Background id for the current theme.
+  String get chatBackground => chatBackgrounds[theme] ?? defaultChatBackground(theme);
+
+  static String defaultChatBackground(String theme) => theme == 'hacker' ? 'matrix' : 'dots';
+
   Future<void> init() async {
     final saved = await _store.load();
     theme = saved.theme;
     language = saved.language;
     S.setLanguage(language);
+    font = await _store.loadFont();
+    for (final t in const ['hacker', 'clean']) {
+      final bg = await _store.loadChatBackground(t);
+      if (bg != null) chatBackgrounds[t] = bg;
+    }
     host = saved.host;
     name = saved.name;
     ws.status.addListener(_onWsStatus);
@@ -179,6 +202,18 @@ class AppController extends ChangeNotifier {
   Future<void> setTheme(String value) async {
     theme = value;
     await _store.saveTheme(value);
+    notifyListeners();
+  }
+
+  Future<void> setFont(String value) async {
+    font = value;
+    await _store.saveFont(value);
+    notifyListeners();
+  }
+
+  Future<void> setChatBackground(String id) async {
+    chatBackgrounds[theme] = id;
+    await _store.saveChatBackground(theme, id);
     notifyListeners();
   }
 

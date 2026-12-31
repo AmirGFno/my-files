@@ -29,6 +29,8 @@ class SettingsStore {
   static const _nameKey = 'displayName';
   static const _themeKey = 'theme';
   static const _langKey = 'language';
+  static const _fontKey = 'fontChoice';
+  static String _bgKey(String theme) => 'chatBackground.$theme';
 
   // Keys used by the first version of the app, read as a fallback.
   static const _legacyHostKey = 'host';
@@ -61,5 +63,27 @@ class SettingsStore {
   Future<void> saveLanguage(String language) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_langKey, language);
+  }
+
+  /// Font choice: 'auto', 'Vazirmatn', 'Inter' or 'JetBrainsMono'.
+  Future<String> loadFont() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_fontKey) ?? 'auto';
+  }
+
+  Future<void> saveFont(String font) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_fontKey, font);
+  }
+
+  /// Chat background id for [theme]; null when the user never chose one.
+  Future<String?> loadChatBackground(String theme) async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_bgKey(theme));
+  }
+
+  Future<void> saveChatBackground(String theme, String id) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_bgKey(theme), id);
   }
 }
