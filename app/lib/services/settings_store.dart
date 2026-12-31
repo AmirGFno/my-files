@@ -15,7 +15,7 @@ class SavedPrefs {
   final String? host;
   final String? name;
 
-  /// 'hacker', 'clean', 'bluepink' or 'mono'.
+  /// 'hacker', 'clean', 'bluepink', 'mono' or 'normaldark'.
   final String theme;
 
   /// 'fa' or 'en'.
@@ -31,7 +31,7 @@ class SettingsStore {
 
   /// Older builds saved the purple theme as 'purple'; it is now 'bluepink'.
   static String _migrateTheme(String? saved) {
-    const known = {'hacker', 'clean', 'bluepink', 'mono'};
+    const known = {'hacker', 'clean', 'bluepink', 'mono', 'normaldark'};
     if (saved == 'purple') return 'bluepink';
     return saved != null && known.contains(saved) ? saved : 'clean';
   }
@@ -39,6 +39,7 @@ class SettingsStore {
   static const _saveFilesKey = 'saveFilesLocally';
   static const _deletedDisplayKey = 'deletedDisplay';
   static const _fontKey = 'fontChoice';
+  static const _phoneHostKey = 'phoneHostEnabled';
   static String _bgKey(String theme) => 'chatBackground.$theme';
 
   // Keys used by the first version of the app, read as a fallback.
@@ -67,6 +68,17 @@ class SettingsStore {
   Future<void> saveTheme(String theme) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_themeKey, theme);
+  }
+
+  /// Android only: whether this phone runs the chat host. Default: off.
+  Future<bool> loadPhoneHost() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_phoneHostKey) ?? false;
+  }
+
+  Future<void> savePhoneHost(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_phoneHostKey, value);
   }
 
   /// Whether files and photos are kept on this device. Default: on.

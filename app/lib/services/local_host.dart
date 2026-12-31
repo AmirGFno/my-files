@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../i18n/strings.dart';
+import '../server/chat_server.dart';
 import 'ws_service.dart';
 
 /// Error with a message that is already translated for the user.
@@ -28,25 +31,37 @@ enum _PortState {
   foreign,
 }
 
-/// Runs the chat server that ships with the Windows build.
+/// Runs the chat host on this machine.
 ///
-/// The build copies `server/` (with `index.js` and `node_modules`) and a
-/// portable `node.exe` next to the app executable. The app never assumes that
-/// a busy port is ours: it asks the port for the chat protocol. Our server is
-/// reused; any other program makes the app move to the next free port.
-/// Android never runs a host.
+/// Windows: the build copies `server/` (with `index.js` and `node_modules`) and a
+/// portable `node.exe` next to the app executable, and starts it.
+/// Android: the chat protocol runs in this app as a Dart server ([ChatServer]),
+/// kept alive by a foreground service while the host is on.
+///
+/// The app never assumes that a busy port is ours: it asks the port for the
+/// chat protocol. Our server is reused; any other program makes the app move to
+/// the next free port.
 class LocalHost {
   static const defaultPort = 8080;
 
   /// Ports tried in order: the default first, then a few fallbacks.
   static const candidatePorts = [8080, 8081, 8082, 8083, 8084];
 
+  static const _channel = MethodChannel('local_chat/host');
+
   /// Port of the server this app uses (after [ensureRunning]).
   int? activePort;
 
   Process? _process;
+  ChatServer? _androidServer;
+  RandomAccessFile? _lock;
 
-  static bool get supported => Platform.isWindows;
+  static bool get supported => Platform.isWindows || Platform.isAndroid;
+
+  static bool get isAndroid => Platform.isAndroid;
+
+  /// True while this app itself serves the chat (Node process or Dart server).
+  bool get hostingHere => _process != null || (_androidServer?.isRunning ?? false);
 
   /// True when [url] points to this machine (loopback or one of its own IPs).
   Future<bool> isThisMachine(String url) async {
@@ -157,6 +172,8 @@ class LocalHost {
     }
     final port = free.first;
 
+    if (isAndroid) return _startAndroidHost(port);
+
     final dir = Directory(p.join(p.dirname(Platform.resolvedExecutable), 'server'));
     if (!await File(p.join(dir.path, 'index.js')).exists()) {
       throw LocalHostException(S.t('localServerNotBundled'));
@@ -193,10 +210,84 @@ class LocalHost {
     throw LocalHostException(S.t('localServerTimeout'));
   }
 
+  /// Starts the Dart chat server on Android and keeps it alive in the background.
+  Future<int> _startAndroidHost(int port) async {
+    final dir = await getApplicationSupportDirectory();
+    await dir.create(recursive: true);
+    await _acquireLock(dir);
+
+    final server = ChatServer(
+      port: port,
+      host: '0.0.0.0',
+      tombstoneFile: p.join(dir.path, 'deleted-rooms.json'),
+    );
+    try {
+      await server.start();
+    } on SocketException {
+      await _releaseLock();
+      throw LocalHostException(S.t('noFreePort', {'ports': candidatePorts.join(', ')}));
+    }
+    _androidServer = server;
+    activePort = port;
+    await _setForeground(true);
+    return port;
+  }
+
+  /// One host per app data folder: the lock file holds the PID and port of the
+  /// running host. A lock held by a live process blocks a second host.
+  Future<void> _acquireLock(Directory dir) async {
+    if (_lock != null) return;
+    final file = File(p.join(dir.path, 'host.lock'));
+    // Append mode: opening must not wipe the PID of a host that is running.
+    final raf = await file.open(mode: FileMode.append);
+    try {
+      await raf.lock(FileLock.exclusive);
+    } on FileSystemException {
+      await raf.close();
+      throw LocalHostException(S.t('hostAlreadyRunning'));
+    }
+    _lock = raf;
+    await raf.truncate(0);
+    await raf.writeString('$pid');
+  }
+
+  Future<void> _releaseLock() async {
+    final raf = _lock;
+    _lock = null;
+    if (raf == null) return;
+    try {
+      await raf.unlock();
+    } catch (_) {
+      // Closing the file drops the lock anyway.
+    }
+    await raf.close();
+  }
+
+  /// Keeps the Android process alive through the foreground service.
+  /// Failures are ignored: the host still works while the app is open.
+  Future<void> _setForeground(bool on) async {
+    if (!isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>(on ? 'start' : 'stop');
+    } on PlatformException {
+      // The service could not start (e.g. background start not allowed).
+    } on MissingPluginException {
+      // Running without the native side (tests).
+    }
+  }
+
   /// Stops the server this app started. A server started by an earlier run is
   /// left alone; the next run reuses it.
-  void stop() {
+  Future<void> stop() async {
     _process?.kill();
     _process = null;
+    final server = _androidServer;
+    _androidServer = null;
+    if (server != null) {
+      await server.stop();
+      activePort = null;
+      await _releaseLock();
+      await _setForeground(false);
+    }
   }
 }

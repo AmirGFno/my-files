@@ -11,6 +11,8 @@ const List<String> kCleanBackgrounds = ['dots', 'grid', 'gradient', 'shapes', 'p
 const List<String> kBluePinkBackgrounds = ['gradient', 'shapes', 'dots', 'grid', 'paper', 'plain'];
 /// Black and white: only line and dot patterns, no colour.
 const List<String> kMonoBackgrounds = ['grid', 'dots', 'plain'];
+/// Normal dark: calm patterns in the slate and sky-blue palette.
+const List<String> kNormalDarkBackgrounds = ['dots', 'grid', 'gradient', 'shapes', 'plain'];
 
 /// Background choices for a theme.
 List<String> backgroundsFor(String theme) {
@@ -21,6 +23,8 @@ List<String> backgroundsFor(String theme) {
       return kBluePinkBackgrounds;
     case 'mono':
       return kMonoBackgrounds;
+    case 'normaldark':
+      return kNormalDarkBackgrounds;
     default:
       return kCleanBackgrounds;
   }

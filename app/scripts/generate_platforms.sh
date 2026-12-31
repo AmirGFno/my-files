@@ -75,6 +75,143 @@ subprojects { p ->
 GRADLE
   fi
 
+  echo "[generate_platforms] Adding the chat host service (foreground service, MainActivity channel, manifest entries) ..."
+  python3 - <<'PY'
+import pathlib
+import re
+
+src_main = pathlib.Path("android/app/src/main")
+main_activity = next(src_main.rglob("MainActivity.kt"))
+package = re.search(r"^package\s+(\S+)", main_activity.read_text(encoding="utf-8"), re.M).group(1)
+kotlin_dir = main_activity.parent
+
+SERVICE_KT = '''package PKG
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+
+/// Keeps the chat host alive while it is on. Started and stopped by MainActivity
+/// (channel "local_chat/host"). Not sticky: if Android kills the process, the
+/// host is off until the user turns it on again, so the notification stays true.
+class ChatHostService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(CHANNEL_ID, "Chat host", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notification = builder
+            .setContentTitle("Chat host is running")
+            .setContentText("Other devices on this Wi-Fi can connect.")
+            .setSmallIcon(applicationInfo.icon)
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+        return START_NOT_STICKY
+    }
+
+    // Android 15 limits dataSync services; stop cleanly instead of being killed.
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "chat_host"
+        private const val NOTIFICATION_ID = 1001
+    }
+}
+'''
+
+ACTIVITY_KT = '''package PKG
+
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterActivity() {
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "local_chat/host")
+            .setMethodCallHandler { call, result ->
+                val intent = Intent(this, ChatHostService::class.java)
+                try {
+                    when (call.method) {
+                        "start" -> {
+                            // Android 13+ shows the notification only with this permission.
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                startForegroundService(intent)
+                            } else {
+                                startService(intent)
+                            }
+                            result.success(null)
+                        }
+                        "stop" -> {
+                            stopService(intent)
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (e: Exception) {
+                    result.error("host_service", e.message, null)
+                }
+            }
+    }
+}
+'''
+
+(kotlin_dir / "ChatHostService.kt").write_text(SERVICE_KT.replace("PKG", package), encoding="utf-8")
+main_activity.write_text(ACTIVITY_KT.replace("PKG", package), encoding="utf-8")
+
+# Manifest: the notification and foreground-service permissions, and the service entry.
+manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+text = manifest.read_text(encoding="utf-8")
+if "ChatHostService" not in text:
+    perms = (
+        '<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'
+        '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>\n'
+        '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n'
+        '    '
+    )
+    text = text.replace("<application", perms + "<application", 1)
+    # Fully qualified name: does not depend on the manifest package attribute.
+    service = (
+        '<service android:name="%s.ChatHostService" android:exported="false" '
+        'android:foregroundServiceType="dataSync"/>\n    ' % package
+    )
+    text = text.replace("</application>", service + "</application>", 1)
+    manifest.write_text(text, encoding="utf-8")
+print("Chat host service, MainActivity channel and manifest entries written.")
+PY
+
   echo "[generate_platforms] Patching android/app/src/main/AndroidManifest.xml ..."
   python3 - <<'PY'
 import pathlib

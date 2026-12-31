@@ -108,6 +108,27 @@ class Palette {
     onScrim: Color(0xFFFFFFFF),
   );
 
+  /// Ordinary dark theme: slate greys with a calm sky-blue accent.
+  static const normalDark = Palette(
+    dark: true,
+    fontFamily: null,
+    bg: Color(0xFF0F1115),
+    surface: Color(0xFF171A21),
+    card: Color(0xFF1E222B),
+    border: Color(0xFF2E3440),
+    accent: Color(0xFF60A5FA),
+    accentSoft: Color(0xFF93C5FD),
+    text: Color(0xFFE5E7EB),
+    textMuted: Color(0xFF9CA3AF),
+    bubbleMine: Color(0xFF1E3A5F),
+    bubbleOther: Color(0xFF1E222B),
+    danger: Color(0xFFF87171),
+    onAccent: Color(0xFF0B1220),
+    glow: Color(0x4460A5FA),
+    scrim: Color(0xCC000000),
+    onScrim: Color(0xFFFFFFFF),
+  );
+
   /// Plain dark theme in black and white: no colour, high contrast.
   static const mono = Palette(
     dark: true,
@@ -137,6 +158,8 @@ class Palette {
         return bluePink;
       case 'mono':
         return mono;
+      case 'normaldark':
+        return normalDark;
       default:
         return clean;
     }

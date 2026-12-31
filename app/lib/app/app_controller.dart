@@ -55,7 +55,7 @@ class AppController extends ChangeNotifier {
   String? host;
   String? name;
 
-  /// One of 'hacker', 'clean', 'bluepink', 'mono'.
+  /// One of 'hacker', 'clean', 'bluepink', 'mono', 'normaldark'.
   String theme = 'clean';
   String language = 'fa';
 
@@ -67,6 +67,12 @@ class AppController extends ChangeNotifier {
 
   /// Windows only: this machine's address for other devices, e.g. ws://192.168.1.50:8080.
   String? localAddress;
+
+  /// Android only: this phone runs the chat host (settings switch).
+  bool hostEnabled = false;
+
+  /// Why the host could not start (shown in settings), or null.
+  String? hostError;
 
   Palette get palette => Palette.of(theme);
   bool get isHacker => theme == 'hacker';
@@ -89,6 +95,8 @@ class AppController extends ChangeNotifier {
         return 'gradient';
       case 'mono':
         return 'grid';
+      case 'normaldark':
+        return 'gradient';
       default:
         return 'dots';
     }
@@ -108,7 +116,7 @@ class AppController extends ChangeNotifier {
     font = await _store.loadFont();
     saveFilesLocally = await _store.loadSaveFilesLocally();
     deletedDisplay = await _store.loadDeletedDisplay();
-    for (final t in const ['hacker', 'clean', 'bluepink', 'mono']) {
+    for (final t in const ['hacker', 'clean', 'bluepink', 'mono', 'normaldark']) {
       final bg = await _store.loadChatBackground(t);
       if (bg != null) chatBackgrounds[t] = bg;
     }
@@ -125,6 +133,10 @@ class AppController extends ChangeNotifier {
       return;
     }
 
+    hostEnabled = await _store.loadPhoneHost();
+    if (hostEnabled && LocalHost.isAndroid) {
+      await setPhoneHost(true);
+    }
     await _refreshLocalAddress();
 
     if (host != null && name != null) {
@@ -147,6 +159,11 @@ class AppController extends ChangeNotifier {
   /// Address other devices should use to reach this machine's server.
   Future<void> _refreshLocalAddress() async {
     if (!LocalHost.supported) return;
+    // On Android the address exists only while this phone hosts the chat.
+    if (LocalHost.isAndroid && !localHost.hostingHere) {
+      localAddress = null;
+      return;
+    }
     final ip = await localHost.preferredLanIp();
     final port = localHost.activePort ?? LocalHost.defaultPort;
     localAddress = ip == null ? null : 'ws://$ip:$port';
@@ -168,7 +185,9 @@ class AppController extends ChangeNotifier {
     progress = null;
     notifyListeners();
     try {
-      if (LocalHost.supported && await localHost.isThisMachine(url)) {
+      // On Android a local address only starts the host when the switch is on.
+      final startsHost = LocalHost.isAndroid ? hostEnabled : LocalHost.supported;
+      if (startsHost && await localHost.isThisMachine(url)) {
         progress = S.t('startingLocalServer');
         notifyListeners();
         // The local server may run on another port (busy default port).
@@ -252,6 +271,30 @@ class AppController extends ChangeNotifier {
     error = S.t('disconnectedByUser');
     notifyListeners();
     await ws.disconnect();
+  }
+
+  /// Android: turns this phone's chat host on or off. Returns the error, or null.
+  Future<String?> setPhoneHost(bool on) async {
+    hostError = null;
+    if (on) {
+      try {
+        await localHost.ensureRunning();
+        hostEnabled = true;
+      } on LocalHostException catch (e) {
+        hostEnabled = false;
+        hostError = e.message;
+      }
+    } else {
+      await localHost.stop();
+      hostEnabled = false;
+    }
+    await _store.savePhoneHost(hostEnabled);
+    await _refreshLocalAddress();
+    if (hostEnabled && localAddress == null) {
+      hostError = S.t('hostNoWifi');
+    }
+    notifyListeners();
+    return hostError;
   }
 
   Future<void> setTheme(String value) async {
