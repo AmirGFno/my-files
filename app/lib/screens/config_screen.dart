@@ -157,6 +157,26 @@ class _ConfigScreenState extends State<ConfigScreen> {
                         palette: p,
                         onChanged: app.setFont,
                       ),
+                      const SizedBox(height: 20),
+                      Text(S.t('chatSettings'), style: TextStyle(color: p.textMuted)),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        activeThumbColor: p.accent,
+                        title: Text(S.t('saveFilesLocally'), style: TextStyle(color: p.text)),
+                        value: app.saveFilesLocally,
+                        onChanged: (v) => app.setSaveFilesLocally(v),
+                      ),
+                      const SizedBox(height: 6),
+                      _PickerRow(
+                        label: S.t('deletedDisplayLabel'),
+                        value: app.deletedDisplay,
+                        options: {
+                          'placeholder': S.t('deletedPlaceholder'),
+                          'remove': S.t('deletedRemove'),
+                        },
+                        palette: p,
+                        onChanged: app.setDeletedDisplay,
+                      ),
                       const SizedBox(height: 24),
                       FilledButton(
                         onPressed: busy ? null : _submit,

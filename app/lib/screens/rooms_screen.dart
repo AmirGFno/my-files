@@ -41,6 +41,20 @@ class _RoomsScreenState extends State<RoomsScreen> {
 
   void _refresh() => _app.ws.send({'type': 'list_rooms'});
 
+  /// Rooms this device still has but the host does not list (for example after
+  /// a host restart). Opening one offers to restore it.
+  Future<void> _addLocalRooms() async {
+    final known = await _app.store.knownRooms();
+    if (!mounted) return;
+    setState(() {
+      final listed = _rooms.map((r) => r['id']).toSet();
+      for (final entry in known.entries) {
+        if (listed.contains(entry.key)) continue;
+        _rooms.add({'id': entry.key, 'name': entry.value, 'memberCount': 0, 'local': true});
+      }
+    });
+  }
+
   void _onMessage(Map<String, dynamic> msg) {
     if (!mounted) return;
     switch (msg['type']) {
@@ -48,6 +62,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
         setState(() {
           _rooms = (msg['rooms'] as List).cast<Map<String, dynamic>>().toList();
         });
+        _addLocalRooms();
       case 'room_deleted':
         setState(() => _rooms.removeWhere((r) => r['id'] == msg['roomId']));
       case 'room_renamed':
@@ -59,6 +74,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
       case 'room_created':
         // Only the creator gets this reply, so open the new room right away.
         final room = msg['room'] as Map<String, dynamic>;
+        if (_app.ws.restoringRooms.contains(room['id'])) break;
         _openRoom(room['id'] as String, room['name'] as String);
       case 'error':
         _snack(msg['message']?.toString() ?? '');
@@ -223,7 +239,9 @@ class _RoomsScreenState extends State<RoomsScreen> {
                             child: Icon(Icons.forum_outlined, color: p.accent),
                           ),
                           title: Text(room['name'] as String, style: const TextStyle(fontWeight: FontWeight.w600)),
-                          subtitle: Text(S.t('members', {'n': '$count'})),
+                          subtitle: Text(
+                            room['local'] == true ? S.t('notOnServer') : S.t('members', {'n': '$count'}),
+                          ),
                           trailing: PopupMenuButton<String>(
                             tooltip: S.t('menuMore'),
                             icon: Icon(Icons.more_vert, color: p.textMuted),

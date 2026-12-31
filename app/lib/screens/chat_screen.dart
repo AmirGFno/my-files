@@ -47,7 +47,13 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     final app = AppScope.read(context);
-    _room = RoomController(ws: app.ws, crypto: app.crypto, store: app.store, roomId: widget.roomId);
+    _room = RoomController(
+      ws: app.ws,
+      crypto: app.crypto,
+      store: app.store,
+      roomId: widget.roomId,
+      saveFilesLocally: () => app.saveFilesLocally,
+    );
     _room.addListener(_onRoomChanged);
     _eventSub = _room.events.listen(_onEvent);
     _scroll.addListener(_onScroll);
@@ -77,6 +83,55 @@ class _ChatScreenState extends State<ChatScreen> {
     final wasNear = _nearBottom;
     setState(() {});
     if (wasNear) _scrollToEnd();
+    if (_room.roomMissing && !_restorePrompted) {
+      _restorePrompted = true;
+      _askRestore();
+    }
+  }
+
+  bool _restorePrompted = false;
+
+  /// The host does not know this room (restart, or it was never recreated).
+  /// Offers to recreate it with the same id and the key already on this device.
+  Future<void> _askRestore() async {
+    final choice = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        content: Text(S.t('roomMissingRestore', {'name': _room.name})),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'delete'), child: Text(S.t('deleteFromDevice'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, 'restore'), child: Text(S.t('restoreRoom'))),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'restore') {
+      final ok = await _room.restore(_room.name);
+      _snack(S.t(ok ? 'roomRestored' : 'restoreFailed'));
+      if (!ok) _restorePrompted = false;
+      return;
+    }
+    if (choice == 'delete') {
+      _room.deleteFromDevice();
+      _pop();
+    }
+  }
+
+  Future<void> _confirmDeleteLocal() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(S.t('deleteFromDeviceConfirm')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.t('cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.t('deleteFromDevice'))),
+        ],
+      ),
+    );
+    if (!mounted || ok != true) return;
+    _room.deleteFromDevice();
+    _pop();
   }
 
   void _onEvent(RoomEvent event) {
@@ -402,9 +457,13 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _showMenu(ChatItem item, Offset position) async {
     final p = AppScope.read(context).palette;
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    // Removed messages have nothing left to act on.
+    if (item.state == ItemState.deleted) return;
     final file = item.file;
     final canCopy = item.text != null;
     final canPreview = file != null && (_isImage(file) || _isText(file));
+    final mine = item.senderId == _room.selfId;
+    final canDeleteAll = mine || _room.canManage;
 
     final choice = await showMenu<String>(
       context: context,
@@ -425,11 +484,17 @@ class _ChatScreenState extends State<ChatScreen> {
         if (file != null) _menuItem('copyName', Icons.badge_outlined, S.t('copyFileName'), p),
         _menuItem('details', Icons.info_outline, S.t('details'), p),
         _menuItem('hide', Icons.visibility_off_outlined, S.t('hideHere'), p),
+        _menuItem('deleteMe', Icons.delete_outline, S.t('deleteForMe'), p),
+        if (canDeleteAll) _menuItem('deleteAll', Icons.delete_forever_outlined, S.t('deleteForEveryone'), p),
       ],
     );
     if (!mounted || choice == null) return;
 
     switch (choice) {
+      case 'deleteMe':
+        _room.deleteForMe(item);
+      case 'deleteAll':
+        await _confirmDeleteForEveryone(item);
       case 'reply':
         _startReply(item);
       case 'copy':
@@ -447,6 +512,21 @@ class _ChatScreenState extends State<ChatScreen> {
       case 'hide':
         setState(() => item.hiddenHere = true);
     }
+  }
+
+  Future<void> _confirmDeleteForEveryone(ChatItem item) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(S.t('deleteForEveryoneConfirm')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.t('cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.t('deleteForEveryone'))),
+        ],
+      ),
+    );
+    if (!mounted || ok != true) return;
+    if (!_room.deleteForEveryone(item)) _snack(S.t('notConnected'));
   }
 
   PopupMenuItem<String> _menuItem(String value, IconData icon, String label, Palette p) {
@@ -637,8 +717,10 @@ class _ChatScreenState extends State<ChatScreen> {
   List<Object> _rows() {
     final rows = <Object>[];
     String? lastDay;
+    final removeDeleted = AppScope.read(context).deletedDisplay == 'remove';
     for (final item in _room.messages) {
       if (item.hiddenHere) continue;
+      if (removeDeleted && item.state == ItemState.deleted) continue;
       final t = item.localTime;
       final day = '${t.year}-${t.month}-${t.day}';
       if (day != lastDay) {
@@ -748,6 +830,8 @@ class _ChatScreenState extends State<ChatScreen> {
                   _renameRoom();
                 case 'delete':
                   _confirmDelete();
+                case 'deleteLocal':
+                  _confirmDeleteLocal();
               }
             },
             itemBuilder: (_) => [
@@ -756,6 +840,7 @@ class _ChatScreenState extends State<ChatScreen> {
               PopupMenuItem(value: 'clearHistory', child: Text(S.t('clearLocalHistory'))),
               if (_room.canManage) PopupMenuItem(value: 'rename', child: Text(S.t('renameRoom'))),
               if (_room.canManage) PopupMenuItem(value: 'delete', child: Text(S.t('deleteRoom'))),
+              PopupMenuItem(value: 'deleteLocal', child: Text(S.t('deleteFromDevice'))),
             ],
           ),
           Padding(
@@ -1045,6 +1130,14 @@ class _Bubble extends StatelessWidget {
           file: file,
           palette: p,
           onOpen: () => onOpenFile(file),
+        ),
+      ItemState.deleted => Text(
+          S.t('messageDeleted'),
+          style: TextStyle(color: p.textMuted, fontStyle: FontStyle.italic),
+        ),
+      ItemState.unavailable => Text(
+          S.t('fileNotSaved'),
+          style: TextStyle(color: p.textMuted, fontStyle: FontStyle.italic),
         ),
       ItemState.ready => LinkedText(
           text: item.text ?? '',

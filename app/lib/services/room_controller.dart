@@ -101,6 +101,7 @@ class RoomController extends ChangeNotifier {
     required this.crypto,
     required this.store,
     required this.roomId,
+    required this.saveFilesLocally,
   }) {
     _sub = ws.messages.listen(_onMessage);
     _init();
@@ -110,6 +111,8 @@ class RoomController extends ChangeNotifier {
   final CryptoService crypto;
   final LocalStore store;
   final String roomId;
+  /// Read at save time: when false, file contents are not written to disk.
+  final bool Function() saveFilesLocally;
 
   final Map<String, RoomMember> members = {};
   final List<ChatItem> messages = [];
@@ -121,6 +124,9 @@ class RoomController extends ChangeNotifier {
   KeyState keyState = KeyState.exchanging;
   String? joinError;
   bool closed = false;
+
+  /// Set when the host does not know this room (restart, or the last member left).
+  bool roomMissing = false;
 
   final StreamController<RoomEvent> _events = StreamController<RoomEvent>.broadcast();
   final Random _random = Random.secure();
@@ -134,6 +140,8 @@ class RoomController extends ChangeNotifier {
   final List<_KeyEntry> _keys = [];
   /// Ids of messages already known (in memory or saved), to avoid duplicates.
   final Set<String> _ids = {};
+  /// Messages waiting to be saved until they decrypt (file storage is off).
+  final Set<String> _deferredSave = {};
   bool _historyRequested = false;
   int _historyRetries = 0;
   _IncomingHistory? _incoming;
@@ -179,6 +187,7 @@ class RoomController extends ChangeNotifier {
   void _sendJoin() {
     joinState = JoinState.joining;
     joinError = null;
+    roomMissing = false;
     _joinTimer?.cancel();
     _joinTimer = Timer(kJoinTimeout, () {
       if (joinState == JoinState.joining) _failJoin(S.t('joinTimeout'));
@@ -215,6 +224,7 @@ class RoomController extends ChangeNotifier {
     if (type == 'error') {
       final text = msg['message']?.toString() ?? S.t('connectFailed');
       if (joinState == JoinState.joining) {
+        roomMissing = text == 'Room not found';
         _failJoin(text);
       } else {
         _emit(RoomEvent(text));
@@ -243,6 +253,8 @@ class RoomController extends ChangeNotifier {
         _changed();
       case 'member_kicked':
         _onKicked(msg);
+      case 'message_deleted':
+        _onMessageDeleted(msg);
       case 'history_request':
         _serveHistory(msg);
       case 'history_unavailable':
@@ -275,6 +287,9 @@ class RoomController extends ChangeNotifier {
         members[me] = RoomMember(clientId: me, name: '', publicKey: crypto.publicKeyB64);
       }
 
+      // Messages deleted for everyone while this device was away.
+      _applyDeletedIds(_stringList(msg['deletedMessageIds']));
+
       final history = _parseRecords(msg['history']);
       // Messages the host still holds that this device has never seen: they
       // arrived while we were away. That is the signal to offer a sync.
@@ -283,6 +298,7 @@ class RoomController extends ChangeNotifier {
 
       final roomName = msg['name'];
       if (roomName is String && roomName.isNotEmpty) name = roomName;
+      store.rememberRoom(roomId, name).catchError((_) {});
       isOwner = msg['isOwner'] == true;
 
       joinState = JoinState.joined;
@@ -303,6 +319,13 @@ class RoomController extends ChangeNotifier {
       _failJoin(S.t('joinFailed'));
       return;
     }
+    _changed();
+  }
+
+  void _onMessageDeleted(Map<String, dynamic> msg) {
+    final id = msg['messageId'];
+    if (id is! String) return;
+    _applyDeletedIds([id]);
     _changed();
   }
 
@@ -467,12 +490,45 @@ class RoomController extends ChangeNotifier {
     for (final record in raw) {
       if (record is! Map) continue;
       try {
-        out.add(ChatItem.fromJson(record.cast<String, dynamic>()));
+        final json = record.cast<String, dynamic>();
+        final item = ChatItem.fromJson(json);
+        if (json['deleted'] == true) {
+          item.state = ItemState.deleted;
+        } else if (json['fileStub'] == true) {
+          item.state = ItemState.unavailable;
+        }
+        out.add(item);
       } catch (_) {
         // Malformed record: skip it.
       }
     }
     return out;
+  }
+
+  /// Marks messages as deleted here: their content is dropped from memory and
+  /// a deletion stub replaces them on disk. Ids stay known, so a copy that
+  /// arrives later (history from another member) is ignored.
+  void _applyDeletedIds(Iterable<String> ids) {
+    final stubs = <ChatItem>[];
+    for (final id in ids) {
+      _ids.add(id);
+      final index = messages.indexWhere((m) => m.id == id);
+      if (index < 0) continue;
+      final item = messages[index];
+      if (item.state == ItemState.deleted) continue;
+      item
+        ..state = ItemState.deleted
+        ..file = null
+        ..text = null
+        ..replyTo = null;
+      stubs.add(item);
+    }
+    if (stubs.isNotEmpty) _save(stubs);
+  }
+
+  List<String> _stringList(Object? raw) {
+    if (raw is! List) return <String>[];
+    return raw.whereType<String>().toList();
   }
 
   /// Adds items this device has not seen yet, keeps the list in time order,
@@ -485,13 +541,44 @@ class RoomController extends ChangeNotifier {
     if (fresh.isEmpty) return;
     messages.addAll(fresh);
     messages.sort((a, b) => a.timestamp.compareTo(b.timestamp));
-    if (persist) await _save(fresh);
+    // Decrypt first: whether an item is a file is only known after decryption.
     await _decryptPending();
+    if (persist) await _save(fresh);
   }
 
   Future<void> _save(Iterable<ChatItem> items) {
-    final records = items.map((item) => item.toJson()).toList();
+    final keepFiles = saveFilesLocally();
+    final ready = <ChatItem>[];
+    for (final item in items) {
+      final undecided = item.state == ItemState.pending || item.state == ItemState.failed;
+      if (!keepFiles && undecided) {
+        // Not known yet whether this is a file, so it is not written. It is saved
+        // as soon as it decrypts (see _decrypt).
+        _deferredSave.add(item.id);
+        continue;
+      }
+      ready.add(item);
+    }
+    final records = ready.map((item) => _recordFor(item, keepFiles)).toList();
     return store.appendRecords(roomId, records).catchError((_) {});
+  }
+
+  /// The saved form of one item. Deleted items and files that are not kept
+  /// become stubs with no content.
+  Map<String, dynamic> _recordFor(ChatItem item, bool keepFiles) {
+    final stub = <String, dynamic>{
+      'id': item.id,
+      'senderId': item.senderId,
+      'senderName': item.senderName,
+      'timestamp': item.timestamp,
+      'iv': '',
+      'ciphertext': '',
+      'mac': '',
+    };
+    if (item.state == ItemState.deleted) return {...stub, 'deleted': true};
+    if (item.state == ItemState.unavailable) return {...stub, 'fileStub': true};
+    if (item.file != null && !keepFiles) return {...stub, 'fileStub': true};
+    return item.toJson();
   }
 
   void _onIncoming(Map<String, dynamic> msg) {
@@ -527,6 +614,7 @@ class RoomController extends ChangeNotifier {
         );
         _applyPlain(item, plain);
         item.state = ItemState.ready;
+        if (_deferredSave.remove(item.id)) _save([item]);
         return;
       } catch (_) {
         // Not this key: try the next one.
@@ -696,7 +784,11 @@ class RoomController extends ChangeNotifier {
     if (to == null || to == selfId || !joined || closed) return;
     List<Map<String, dynamic>> records = const [];
     try {
-      records = await store.readRecords(roomId);
+      // Deleted records are not shared. Files that are not kept go out as
+      // stubs without content.
+      records = (await store.readRecords(roomId))
+          .where((r) => r['deleted'] != true && r['fileStub'] != true)
+          .toList();
     } catch (_) {
       return;
     }
@@ -793,6 +885,31 @@ class RoomController extends ChangeNotifier {
     }
   }
 
+  /// Removes a message on this device only. Nothing is sent to the host.
+  void deleteForMe(ChatItem item) {
+    _applyDeletedIds([item.id]);
+    _changed();
+  }
+
+  /// Removes a message for everyone. The sender can delete their own message;
+  /// the owner (with the owner token) can delete anyone's. Returns false when
+  /// not allowed or offline. The item disappears when the host echoes it back.
+  bool deleteForEveryone(ChatItem item) {
+    if (!joined || closed) return false;
+    final mine = item.senderId == selfId;
+    if (mine) {
+      return ws.send({'type': 'delete_message', 'roomId': roomId, 'messageId': item.id});
+    }
+    final token = ws.ownerTokens[roomId];
+    if (!canManage || token == null) return false;
+    return ws.send({
+      'type': 'delete_message',
+      'roomId': roomId,
+      'messageId': item.id,
+      'ownerToken': token,
+    });
+  }
+
   // ------------------------------------------------------------ leaving
 
   /// Tells the host we are leaving and drops the keys from memory.
@@ -806,6 +923,49 @@ class RoomController extends ChangeNotifier {
   }
 
   /// Removes the room's keys and history from this device.
+  /// Recreates this room on the host with the same id (its key is still saved
+  /// on this device). This device becomes the owner. Returns true on success.
+  Future<bool> restore(String name) async {
+    if (closed) return false;
+    final done = Completer<bool>();
+    final sub = ws.messages.listen((msg) {
+      if (done.isCompleted) return;
+      if (msg['type'] == 'error') {
+        done.complete(false);
+      } else if (msg['type'] == 'room_created') {
+        final room = msg['room'];
+        if (room is Map && room['id'] == roomId) done.complete(true);
+      }
+    });
+    ws.restoringRooms.add(roomId);
+    try {
+      if (!ws.send({'type': 'create_room', 'name': name, 'restoreRoomId': roomId})) return false;
+      final ok = await done.future.timeout(kJoinTimeout, onTimeout: () => false);
+      if (ok) _sendJoin();
+      return ok;
+    } finally {
+      ws.restoringRooms.remove(roomId);
+      await sub.cancel();
+    }
+  }
+
+  /// Removes every local trace of this room: keys, saved messages, history and
+  /// name. If joined, this device first leaves the room on the host.
+  void deleteFromDevice() {
+    if (joined) leave();
+    closed = true;
+    _forgetRoom();
+    _keyTimeout?.cancel();
+    _joinTimer?.cancel();
+    _historyTimer?.cancel();
+    _cancelSendTimers();
+    members.clear();
+    messages.clear();
+    _ids.clear();
+    _deferredSave.clear();
+    _changed();
+  }
+
   void _forgetRoom() {
     _keys.clear();
     store.deleteRoom(roomId).catchError((_) {});

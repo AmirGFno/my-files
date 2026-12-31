@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import 'dart:async';
+
 import '../i18n/strings.dart';
 import '../services/crypto_service.dart';
 import '../services/local_host.dart';
@@ -92,12 +94,20 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Keep file contents on this device (chat settings). Default: on.
+  bool saveFilesLocally = true;
+
+  /// 'placeholder' or 'remove' (chat settings). Default: placeholder.
+  String deletedDisplay = 'placeholder';
+
   Future<void> init() async {
     final saved = await _store.load();
     theme = saved.theme;
     language = saved.language;
     S.setLanguage(language);
     font = await _store.loadFont();
+    saveFilesLocally = await _store.loadSaveFilesLocally();
+    deletedDisplay = await _store.loadDeletedDisplay();
     for (final t in const ['hacker', 'clean', 'bluepink', 'mono']) {
       final bg = await _store.loadChatBackground(t);
       if (bg != null) chatBackgrounds[t] = bg;
@@ -168,6 +178,7 @@ class AppController extends ChangeNotifier {
       }
       progress = null;
       await ws.connect(url, userName, crypto.publicKeyB64);
+      _watchTombstones();
       host = url;
       name = userName;
       await _store.saveConnection(url, userName);
@@ -182,6 +193,27 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return error;
     }
+  }
+
+  StreamSubscription<Map<String, dynamic>>? _tombSub;
+
+  /// Rooms the host has deleted lose their local data on this device. Checked
+  /// against the rooms this device knows, since the host's list can be long.
+  void _watchTombstones() {
+    _tombSub?.cancel();
+    _tombSub = ws.messages.listen((msg) async {
+      final ids = <String>{};
+      if (msg['type'] == 'room_deleted' && msg['roomId'] is String) {
+        ids.add(msg['roomId'] as String);
+      }
+      final list = msg['deletedRoomIds'];
+      if (list is List) ids.addAll(list.whereType<String>());
+      if (ids.isEmpty) return;
+      final known = await store.knownRooms();
+      for (final id in ids) {
+        if (known.containsKey(id)) store.deleteRoom(id).catchError((_) {});
+      }
+    });
   }
 
   /// Applies the settings form. Returns an error message, or null on success.
@@ -231,6 +263,18 @@ class AppController extends ChangeNotifier {
   Future<void> setFont(String value) async {
     font = value;
     await _store.saveFont(value);
+    notifyListeners();
+  }
+
+  Future<void> setSaveFilesLocally(bool value) async {
+    saveFilesLocally = value;
+    await _store.saveSaveFilesLocally(value);
+    notifyListeners();
+  }
+
+  Future<void> setDeletedDisplay(String value) async {
+    deletedDisplay = value == 'remove' ? 'remove' : 'placeholder';
+    await _store.saveDeletedDisplay(deletedDisplay);
     notifyListeners();
   }
 

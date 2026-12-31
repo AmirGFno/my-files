@@ -36,6 +36,8 @@ class SettingsStore {
     return saved != null && known.contains(saved) ? saved : 'clean';
   }
   static const _langKey = 'language';
+  static const _saveFilesKey = 'saveFilesLocally';
+  static const _deletedDisplayKey = 'deletedDisplay';
   static const _fontKey = 'fontChoice';
   static String _bgKey(String theme) => 'chatBackground.$theme';
 
@@ -65,6 +67,29 @@ class SettingsStore {
   Future<void> saveTheme(String theme) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_themeKey, theme);
+  }
+
+  /// Whether files and photos are kept on this device. Default: on.
+  Future<bool> loadSaveFilesLocally() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_saveFilesKey) ?? true;
+  }
+
+  Future<void> saveSaveFilesLocally(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_saveFilesKey, value);
+  }
+
+  /// How deleted messages look: 'placeholder' (text) or 'remove' (gone). Default: placeholder.
+  Future<String> loadDeletedDisplay() async {
+    final prefs = await SharedPreferences.getInstance();
+    final value = prefs.getString(_deletedDisplayKey);
+    return value == 'remove' ? 'remove' : 'placeholder';
+  }
+
+  Future<void> saveDeletedDisplay(String value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_deletedDisplayKey, value);
   }
 
   Future<void> saveLanguage(String language) async {
