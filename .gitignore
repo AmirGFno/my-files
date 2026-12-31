@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 .scratch/
 book/chapters/*/images/print/
+
+# Deleted-room list written by the server at runtime
+server/data/
