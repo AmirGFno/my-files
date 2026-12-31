@@ -13,9 +13,13 @@ const PROTOCOL_VERSION = 3;
 const MAX_MESSAGES_PER_ROOM = 100;
 const MAX_NAME_LENGTH = 32;
 const MAX_ROOM_NAME_LENGTH = 50;
-// Text is small, but a file up to 1 MB is sent inside one encrypted envelope:
-// 1 MB -> base64 (x4/3) -> JSON envelope -> base64 again (x4/3) is about 1.9M chars.
-const MAX_CIPHERTEXT_LENGTH = 2000000; // base64 characters
+// A file up to 10 MB is sent inside one encrypted envelope:
+// 10 MB -> base64 (x4/3) -> JSON envelope -> base64 again (x4/3) is about 18.7M chars.
+const MAX_CIPHERTEXT_LENGTH = 19000000; // base64 characters
+// Memory cap per room: the newest messages are kept up to this many ciphertext
+// characters. A few 10 MB files fill it, and the oldest go first.
+const MAX_ROOM_CIPHERTEXT_CHARS = 64000000;
+const MAX_WS_PAYLOAD_BYTES = 32 * 1024 * 1024;
 const MAX_WRAPPED_KEY_LENGTH = 256; // base64 characters
 const X25519_KEY_BYTES = 32;
 const AES_GCM_IV_BYTES = 12;
@@ -39,7 +43,11 @@ function isBase64Bounded(value, maxChars) {
  * @param {{port?: number, host?: string}} options
  * @returns {WebSocketServer}
  */
-function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
+function createChatServer({
+  port = 8080,
+  host = '0.0.0.0',
+  roomCipherBudget = MAX_ROOM_CIPHERTEXT_CHARS,
+} = {}) {
   // clientId -> { ws, name, publicKey, roomId }
   const clients = new Map();
   // roomId -> { id, name, createdAt, ownerToken, ownerId, members: Map<clientId, {clientId,name,publicKey}>, messages: [] }
@@ -50,7 +58,7 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
   // owner deletes them or the server restarts; an empty room is kept.
   const rooms = new Map();
 
-  const wss = new WebSocketServer({ port, host });
+  const wss = new WebSocketServer({ port, host, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
   function send(ws, payload) {
     if (ws.readyState === ws.OPEN) {
@@ -146,7 +154,9 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
     return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
   }
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    // Send small frames right away instead of waiting to batch them (Nagle).
+    req.socket.setNoDelay(true);
     const clientId = randomUUID();
     clients.set(clientId, { ws, name: null, publicKey: null, roomId: null });
 
@@ -339,6 +349,11 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
           room.messages.push(message);
           if (room.messages.length > MAX_MESSAGES_PER_ROOM) {
             room.messages.splice(0, room.messages.length - MAX_MESSAGES_PER_ROOM);
+          }
+          // Keep the room under its memory budget: drop the oldest first, never the new one.
+          let total = room.messages.reduce((n, m) => n + m.ciphertext.length, 0);
+          while (room.messages.length > 1 && total > roomCipherBudget) {
+            total -= room.messages.shift().ciphertext.length;
           }
           return broadcastToRoom(room, { type: 'message', ...message });
         }

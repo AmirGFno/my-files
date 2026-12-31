@@ -697,6 +697,25 @@ class _ChatScreenState extends State<ChatScreen> {
         actions: [
           if (_room.keyState == KeyState.failed && _room.joined)
             TextButton(onPressed: _room.retryKeyExchange, child: Text(S.t('retry'))),
+          PopupMenuButton<String>(
+            tooltip: S.t('menuMore'),
+            icon: Icon(Icons.more_vert, color: p.text),
+            onSelected: (action) {
+              switch (action) {
+                case 'info':
+                  _showMembers();
+                case 'rename':
+                  _renameRoom();
+                case 'delete':
+                  _confirmDelete();
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'info', child: Text(S.t('menuRoomInfo'))),
+              if (_room.canManage) PopupMenuItem(value: 'rename', child: Text(S.t('renameRoom'))),
+              if (_room.canManage) PopupMenuItem(value: 'delete', child: Text(S.t('deleteRoom'))),
+            ],
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 16, left: 8),
             child: Center(child: StatusDot(color: _keyColor(p))),

@@ -206,7 +206,11 @@ class GlassBar extends StatelessWidget {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      p.surface.withValues(alpha: p.dark ? 0.92 : 0.86),
+                      // Tinted with the theme accent at the top, fading into the surface.
+                      Color.alphaBlend(
+                        p.accent.withValues(alpha: p.dark ? 0.16 : 0.12),
+                        p.surface.withValues(alpha: p.dark ? 0.92 : 0.90),
+                      ),
                       p.surface.withValues(alpha: p.dark ? 0.78 : 0.70),
                     ],
                   ),

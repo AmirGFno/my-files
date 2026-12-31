@@ -81,6 +81,41 @@ class _RoomsScreenState extends State<RoomsScreen> {
     if (mounted) _refresh();
   }
 
+  /// Actions from the room's ⋮ menu. Rename and delete need the owner token.
+  Future<void> _onRoomAction(String action, Map<String, dynamic> room) async {
+    final id = room['id'] as String;
+    final token = _app.ws.ownerTokens[id];
+    switch (action) {
+      case 'open':
+        await _openRoom(id, room['name'] as String);
+      case 'rename':
+        if (token == null) return;
+        final name = await showDialog<String>(
+          context: context,
+          builder: (_) => _NewRoomDialog(title: S.t('renameRoom'), initial: room['name'] as String),
+        );
+        final trimmed = name?.trim() ?? '';
+        if (trimmed.isNotEmpty) {
+          _app.ws.send({'type': 'rename_room', 'roomId': id, 'ownerToken': token, 'newName': trimmed});
+        }
+      case 'delete':
+        if (token == null) return;
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            content: Text(S.t('deleteRoomConfirm')),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: Text(S.t('cancel'))),
+              FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(S.t('deleteRoom'))),
+            ],
+          ),
+        );
+        if (ok == true) {
+          _app.ws.send({'type': 'delete_room', 'roomId': id, 'ownerToken': token});
+        }
+    }
+  }
+
   Future<void> _createRoom() async {
     final name = await showDialog<String>(
       context: context,
@@ -171,7 +206,18 @@ class _RoomsScreenState extends State<RoomsScreen> {
                           ),
                           title: Text(room['name'] as String, style: const TextStyle(fontWeight: FontWeight.w600)),
                           subtitle: Text(S.t('members', {'n': '$count'})),
-                          trailing: Icon(Icons.chevron_left, color: p.textMuted),
+                          trailing: PopupMenuButton<String>(
+                            tooltip: S.t('menuMore'),
+                            icon: Icon(Icons.more_vert, color: p.textMuted),
+                            onSelected: (action) => _onRoomAction(action, room),
+                            itemBuilder: (_) => [
+                              PopupMenuItem(value: 'open', child: Text(S.t('menuOpen'))),
+                              if (_app.ws.ownerTokens.containsKey(room['id']))
+                                PopupMenuItem(value: 'rename', child: Text(S.t('renameRoom'))),
+                              if (_app.ws.ownerTokens.containsKey(room['id']))
+                                PopupMenuItem(value: 'delete', child: Text(S.t('deleteRoom'))),
+                            ],
+                          ),
                           onTap: () => _openRoom(room['id'] as String, room['name'] as String),
                         ),
                       ),
@@ -192,14 +238,17 @@ class _RoomsScreenState extends State<RoomsScreen> {
 /// Dialog that asks for a room name. It owns its controller so the controller
 /// is not disposed while the dialog is still animating out.
 class _NewRoomDialog extends StatefulWidget {
-  const _NewRoomDialog();
+  const _NewRoomDialog({this.title, this.initial = ''});
+
+  final String? title;
+  final String initial;
 
   @override
   State<_NewRoomDialog> createState() => _NewRoomDialogState();
 }
 
 class _NewRoomDialogState extends State<_NewRoomDialog> {
-  final TextEditingController _controller = TextEditingController();
+  late final TextEditingController _controller = TextEditingController(text: widget.initial);
 
   @override
   void dispose() {
@@ -210,7 +259,7 @@ class _NewRoomDialogState extends State<_NewRoomDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(S.t('createRoom')),
+      title: Text(widget.title ?? S.t('createRoom')),
       content: TextField(
         controller: _controller,
         autofocus: true,

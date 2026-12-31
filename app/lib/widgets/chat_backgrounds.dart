@@ -32,7 +32,8 @@ class ChatBackground extends StatefulWidget {
   final Palette palette;
   final Widget child;
 
-  static bool isAnimated(String id) => id == 'matrix' || id == 'scanline' || id == 'particles';
+  static bool isAnimated(String id) =>
+      id == 'matrix' || id == 'scanline' || id == 'particles' || id == 'circuit';
 
   @override
   State<ChatBackground> createState() => _ChatBackgroundState();
@@ -201,17 +202,24 @@ class _ChatBackgroundPainter extends CustomPainter {
     }
   }
 
+  /// Circuit: fixed traces with light pulses running along them. The pulses use
+  /// whole-number speeds, so the 30 s loop of the clock repeats seamlessly.
   void _circuit(Canvas canvas, Size size) {
     final r = Random(11);
+    final t = _clock.value;
     final line = Paint()
       ..color = palette.accent.withValues(alpha: 0.18)
       ..strokeWidth = 1.2
       ..style = PaintingStyle.stroke;
     final node = Paint()..color = palette.accent.withValues(alpha: 0.35);
+    final glow = Paint()..color = palette.accentSoft.withValues(alpha: 0.22);
+    final pulse = Paint()..color = palette.accentSoft.withValues(alpha: 0.95);
+    final w = size.width.toInt().clamp(1, 100000);
+    final h = size.height.toInt().clamp(1, 100000);
     for (var n = 0; n < 40; n++) {
-      var x = r.nextInt(size.width.toInt().clamp(1, 100000)).toDouble();
-      var y = r.nextInt(size.height.toInt().clamp(1, 100000)).toDouble();
-      final path = Path()..moveTo(x, y);
+      var x = r.nextInt(w).toDouble();
+      var y = r.nextInt(h).toDouble();
+      final points = <Offset>[Offset(x, y)];
       for (var seg = 0; seg < 5; seg++) {
         final len = 30.0 + r.nextInt(120);
         if (seg.isEven) {
@@ -219,11 +227,39 @@ class _ChatBackgroundPainter extends CustomPainter {
         } else {
           y += r.nextBool() ? len : -len;
         }
-        path.lineTo(x, y);
+        points.add(Offset(x, y));
+      }
+      final path = Path()..moveTo(points.first.dx, points.first.dy);
+      for (final point in points.skip(1)) {
+        path.lineTo(point.dx, point.dy);
       }
       canvas.drawPath(path, line);
-      canvas.drawCircle(Offset(x, y), 2.5, node);
+      canvas.drawCircle(points.first, 2.5, node);
+
+      final speed = (1 + n % 4).toDouble(); // whole cycles per loop
+      final phase = (n * 0.37) % 1.0;
+      final at = _pointAlong(points, (t * speed + phase) % 1.0);
+      canvas.drawCircle(at, 4.5, glow);
+      canvas.drawCircle(at, 1.8, pulse);
     }
+  }
+
+  /// The point at fraction [f] (0..1) of the length of a polyline.
+  static Offset _pointAlong(List<Offset> pts, double f) {
+    var total = 0.0;
+    for (var i = 1; i < pts.length; i++) {
+      total += (pts[i] - pts[i - 1]).distance;
+    }
+    var target = f * total;
+    for (var i = 1; i < pts.length; i++) {
+      final seg = (pts[i] - pts[i - 1]).distance;
+      if (target <= seg || i == pts.length - 1) {
+        final k = seg == 0 ? 0.0 : (target / seg).clamp(0.0, 1.0);
+        return Offset.lerp(pts[i - 1], pts[i], k)!;
+      }
+      target -= seg;
+    }
+    return pts.last;
   }
 
   void _particles(Canvas canvas, Size size) {
