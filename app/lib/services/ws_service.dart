@@ -10,7 +10,7 @@ import '../i18n/strings.dart';
 enum ConnStatus { disconnected, connecting, connected }
 
 /// Wire protocol version. Must match PROTOCOL_VERSION in server/index.js.
-const int kProtocolVersion = 2;
+const int kProtocolVersion = 3;
 
 /// Thin wrapper around one WebSocket connection to the chat host.
 ///
@@ -30,6 +30,10 @@ class WsService {
 
   /// The clientId the server assigned for this connection.
   String? clientId;
+
+  /// Owner tokens of the rooms this device created or was restored as owner
+  /// of (roomId -> token). Kept in memory only, for this app session.
+  final Map<String, String> ownerTokens = {};
 
   Stream<Map<String, dynamic>> get messages => _controller.stream;
 
@@ -80,6 +84,14 @@ class WsService {
       clientId = msg['clientId'] as String?;
       if (!welcome.isCompleted) welcome.complete();
       return;
+    }
+    if (msg['type'] == 'room_created') {
+      final room = msg['room'];
+      final token = msg['ownerToken'];
+      if (room is Map && token is String) ownerTokens[room['id'].toString()] = token;
+    }
+    if (msg['type'] == 'room_deleted') {
+      ownerTokens.remove(msg['roomId']);
     }
     if (msg['type'] == 'error' && !welcome.isCompleted) {
       welcome.completeError(msg['message']?.toString() ?? S.t('connectFailed'));

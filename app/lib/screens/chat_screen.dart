@@ -95,7 +95,151 @@ class _ChatScreenState extends State<ChatScreen> {
   void _pop() {
     if (_popped) return;
     _popped = true;
-    Navigator.of(context).maybePop();
+    // Close any dialog open above this screen first, then this route.
+    // Navigator.pop ignores PopScope, which blocks the system back gesture.
+    final nav = Navigator.of(context);
+    final route = ModalRoute.of(context);
+    if (route != null) nav.popUntil((r) => r == route);
+    nav.pop();
+  }
+
+  /// Back gesture or button. An owner gets a choice: delete the room or keep it open.
+  Future<void> _onBackPressed() async {
+    if (!_room.canManage) {
+      _pop();
+      return;
+    }
+    final choice = await showDialog<_LeaveChoice>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.t('leaveRoomTitle')),
+        content: Text(S.t('leaveRoomBody')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.t('cancel'))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, _LeaveChoice.keep),
+            child: Text(S.t('leaveKeep')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, _LeaveChoice.delete),
+            child: Text(S.t('deleteAndLeave')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == _LeaveChoice.delete && !_room.deleteRoom()) {
+      _snack(S.t('notConnected'));
+      return;
+    }
+    _pop();
+  }
+
+  void _showMembers() {
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => ListenableBuilder(
+        listenable: _room,
+        builder: (innerCtx, _) {
+          final p = AppScope.read(context).palette;
+          final list = _room.members.values.toList();
+          return AlertDialog(
+            title: Text(S.t('membersTitle')),
+            content: SizedBox(
+              width: 360,
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final m in list)
+                    ListTile(
+                      dense: true,
+                      leading: Icon(
+                        m.isOwner ? Icons.workspace_premium_outlined : Icons.person_outline,
+                        color: m.isOwner ? p.accent : p.textMuted,
+                      ),
+                      title: Text(m.name.isEmpty ? '…' : m.name),
+                      subtitle: m.isOwner ? Text(S.t('ownerBadge'), style: TextStyle(color: p.accent)) : null,
+                      trailing: _room.canManage && !m.isOwner && m.clientId != _room.selfId
+                          ? IconButton(
+                              tooltip: S.t('kickMember'),
+                              icon: const Icon(Icons.person_remove_outlined),
+                              onPressed: () => _confirmKick(innerCtx, m),
+                            )
+                          : null,
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              if (_room.canManage)
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(innerCtx);
+                    _renameRoom();
+                  },
+                  child: Text(S.t('renameRoom')),
+                ),
+              if (_room.canManage)
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(innerCtx);
+                    _confirmDelete();
+                  },
+                  child: Text(S.t('deleteRoom')),
+                ),
+              TextButton(onPressed: () => Navigator.pop(innerCtx), child: Text(S.t('close'))),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _renameRoom() async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => _NamePromptDialog(
+        title: S.t('renameRoom'),
+        initial: _room.name.isEmpty ? widget.roomName : _room.name,
+        label: S.t('newRoomName'),
+      ),
+    );
+    final trimmed = name?.trim() ?? '';
+    if (trimmed.isEmpty) return;
+    if (!_room.renameRoom(trimmed)) _snack(S.t('notConnected'));
+  }
+
+  Future<void> _confirmKick(BuildContext ctx, RoomMember member) async {
+    final ok = await showDialog<bool>(
+      context: ctx,
+      builder: (c) => AlertDialog(
+        content: Text(S.t('kickConfirm')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(S.t('cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(S.t('kickMember'))),
+        ],
+      ),
+    );
+    if (ok == true && !_room.kickMember(member.clientId)) _snack(S.t('notConnected'));
+  }
+
+  Future<void> _confirmDelete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        content: Text(S.t('deleteRoomConfirm')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(S.t('cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(S.t('deleteRoom'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (!_room.deleteRoom()) {
+      _snack(S.t('notConnected'));
+      return;
+    }
+    _pop();
   }
 
   void _scrollToEnd({bool animate = true}) {
@@ -475,13 +619,34 @@ class _ChatScreenState extends State<ChatScreen> {
 
     final rows = _rows();
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onBackPressed();
+      },
+      child: Scaffold(
       appBar: AppBar(
         flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.roomName),
+            Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    _room.name.isEmpty ? widget.roomName : _room.name,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (_room.isOwner) ...[
+                  const SizedBox(width: 6),
+                  Tooltip(
+                    message: S.t('ownerBadge'),
+                    child: Icon(Icons.workspace_premium_outlined, size: 16, color: p.accent),
+                  ),
+                ],
+              ],
+            ),
             Row(
               children: [
                 Flexible(
@@ -494,11 +659,20 @@ class _ChatScreenState extends State<ChatScreen> {
                 const SizedBox(width: 6),
                 Icon(Icons.lock_outline, size: 12, color: _keyColor(p)),
                 const SizedBox(width: 8),
-                Icon(Icons.people_outline, size: 13, color: p.textMuted),
-                const SizedBox(width: 3),
-                Text(
-                  S.t('members', {'n': localDigits('${_room.memberCount}')}),
-                  style: TextStyle(fontSize: 12, color: p.textMuted),
+                InkWell(
+                  onTap: _showMembers,
+                  borderRadius: BorderRadius.circular(8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.people_outline, size: 13, color: p.textMuted),
+                      const SizedBox(width: 3),
+                      Text(
+                        S.t('members', {'n': localDigits('${_room.memberCount}')}),
+                        style: TextStyle(fontSize: 12, color: p.textMuted),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -648,11 +822,54 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ),
       ),
-    );
+    ),
+  );
   }
 }
 
 /// Shown when joining the room failed: the reason and a retry button.
+enum _LeaveChoice { delete, keep }
+
+/// Single-line text prompt that owns its controller (so it is not disposed during the close animation).
+class _NamePromptDialog extends StatefulWidget {
+  const _NamePromptDialog({required this.title, required this.initial, required this.label});
+
+  final String title;
+  final String initial;
+  final String label;
+
+  @override
+  State<_NamePromptDialog> createState() => _NamePromptDialogState();
+}
+
+class _NamePromptDialogState extends State<_NamePromptDialog> {
+  late final TextEditingController _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: 50,
+        decoration: InputDecoration(labelText: widget.label),
+        onSubmitted: (v) => Navigator.pop(context, v),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(S.t('cancel'))),
+        FilledButton(onPressed: () => Navigator.pop(context, _controller.text), child: Text(S.t('save'))),
+      ],
+    );
+  }
+}
+
 class _JoinFailed extends StatelessWidget {
   const _JoinFailed({required this.message, required this.onRetry, required this.palette});
 

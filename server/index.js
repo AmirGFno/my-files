@@ -6,10 +6,10 @@
 // routing) and send encrypted message envelopes. The server only stores and
 // relays those envelopes. It never logs message or key material.
 
-const { randomUUID } = require('crypto');
+const { randomUUID, randomBytes, timingSafeEqual } = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const PROTOCOL_VERSION = 2;
+const PROTOCOL_VERSION = 3;
 const MAX_MESSAGES_PER_ROOM = 100;
 const MAX_NAME_LENGTH = 32;
 const MAX_ROOM_NAME_LENGTH = 50;
@@ -42,7 +42,12 @@ function isBase64Bounded(value, maxChars) {
 function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
   // clientId -> { ws, name, publicKey, roomId }
   const clients = new Map();
-  // roomId -> { id, name, createdAt, members: Map<clientId, {clientId,name,publicKey}>, messages: [] }
+  // roomId -> { id, name, createdAt, ownerToken, ownerId, members: Map<clientId, {clientId,name,publicKey}>, messages: [] }
+  // ownerId is the owner's clientId: the creator at first, then whichever
+  // connection last presented the owner token. It is kept when the owner leaves.
+  // ownerToken is a secret given only to the creator. It proves ownership,
+  // so a public key alone can never manage a room. Rooms live until the
+  // owner deletes them or the server restarts; an empty room is kept.
   const rooms = new Map();
 
   const wss = new WebSocketServer({ port, host });
@@ -77,16 +82,36 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
   }
 
   function roomSummary(room) {
-    return { id: room.id, name: room.name, memberCount: room.members.size };
+    return { id: room.id, name: room.name, memberCount: room.members.size, ownerId: room.ownerId };
   }
 
-  function memberPublicView(member) {
-    return { clientId: member.clientId, name: member.name, publicKey: member.publicKey };
+  function memberPublicView(room, member) {
+    return {
+      clientId: member.clientId,
+      name: member.name,
+      publicKey: member.publicKey,
+      isOwner: room.ownerId === member.clientId,
+    };
+  }
+
+  /** True when `token` is the secret owner token of `room`. */
+  function isOwnerToken(room, token) {
+    if (typeof token !== 'string' || token.length === 0 || token.length > 128) return false;
+    const given = Buffer.from(token);
+    const expected = Buffer.from(room.ownerToken);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  }
+
+  /** Marks clientId as the connected owner when it presents the owner token. */
+  function claimOwnership(room, clientId, token) {
+    if (!isOwnerToken(room, token)) return false;
+    room.ownerId = clientId;
+    return true;
   }
 
   /**
    * Removes a client from its current room. Remaining members get
-   * member_left. An emptied room is deleted and everyone gets room_deleted.
+   * member_left. The room itself is kept, even when it becomes empty.
    */
   function leaveCurrentRoom(clientId) {
     const client = clients.get(clientId);
@@ -97,10 +122,7 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
     if (!room) return;
 
     room.members.delete(clientId);
-    if (room.members.size === 0) {
-      rooms.delete(room.id);
-      broadcastAll({ type: 'room_deleted', roomId: room.id });
-    } else {
+    if (room.members.size > 0) {
       broadcastToRoom(room, { type: 'member_left', roomId: room.id, clientId });
     }
   }
@@ -166,14 +188,20 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
             id: randomUUID(),
             name,
             createdAt: Date.now(),
-            creatorId: clientId,
+            ownerToken: randomBytes(24).toString('base64url'),
+            ownerId: clientId,
             members: new Map(),
             messages: [],
           };
           rooms.set(room.id, room);
           room.members.set(clientId, { clientId, name: client.name, publicKey: client.publicKey });
           client.roomId = room.id;
-          return send(ws, { type: 'room_created', room: roomSummary(room) });
+          return send(ws, {
+            type: 'room_created',
+            room: roomSummary(room),
+            // Only the creator ever receives the owner token.
+            ownerToken: room.ownerToken,
+          });
         }
 
         case 'join_room': {
@@ -184,14 +212,20 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
             return sendError(ws, 'Invalid public key');
           }
 
+          // Presenting the owner token (e.g. after a reconnect) restores ownership.
+          claimOwnership(room, clientId, data.ownerToken);
+          const isOwner = room.ownerId === clientId;
+
           // Already a member (e.g. the creator, added by create_room): answer
           // with the current state instead of an error. Nothing is re-broadcast.
           if (client.roomId === room.id) {
             const member = room.members.get(clientId);
             if (member) member.publicKey = data.publicKey;
             // The creator makes the key when nobody else holds it yet.
-            const holder = room.creatorId === clientId ? null : keyHolderFor(room, clientId);
-            return send(ws, roomJoinedPayload(room, holder));
+            const holder = room.ownerId === clientId && room.members.size === 1
+              ? null
+              : keyHolderFor(room, clientId);
+            return send(ws, roomJoinedPayload(room, holder, isOwner));
           }
           // Joining a room leaves the previous one.
           leaveCurrentRoom(clientId);
@@ -201,12 +235,64 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
           room.members.set(clientId, member);
           client.roomId = room.id;
 
-          send(ws, roomJoinedPayload(room, keyHolderId));
+          send(ws, roomJoinedPayload(room, keyHolderId, isOwner));
           broadcastToRoom(
             room,
-            { type: 'member_joined', roomId: room.id, member: memberPublicView(member), keyHolderId },
+            { type: 'member_joined', roomId: room.id, member: memberPublicView(room, member), keyHolderId },
             clientId,
           );
+          return;
+        }
+
+        case 'delete_room': {
+          // Owner only. Removes the room, its messages and its members.
+          const room = rooms.get(data.roomId);
+          if (!room) return sendError(ws, 'Room not found');
+          if (!isOwnerToken(room, data.ownerToken)) {
+            return sendError(ws, 'Only the room owner can do this');
+          }
+          for (const memberId of room.members.keys()) {
+            const member = clients.get(memberId);
+            if (member) member.roomId = null;
+          }
+          room.members.clear();
+          room.messages = [];
+          rooms.delete(room.id);
+          return broadcastAll({ type: 'room_deleted', roomId: room.id });
+        }
+
+        case 'rename_room': {
+          // Owner only. Everyone sees the new name in the room list.
+          const room = rooms.get(data.roomId);
+          if (!room) return sendError(ws, 'Room not found');
+          if (!isOwnerToken(room, data.ownerToken)) {
+            return sendError(ws, 'Only the room owner can do this');
+          }
+          const name = cleanName(data.newName, MAX_ROOM_NAME_LENGTH);
+          if (!name) return sendError(ws, 'Room name is required');
+          room.name = name;
+          return broadcastAll({ type: 'room_renamed', roomId: room.id, name });
+        }
+
+        case 'kick_member': {
+          // Owner only. The target is removed and told so; others see member_kicked.
+          const room = rooms.get(data.roomId);
+          if (!room) return sendError(ws, 'Room not found');
+          if (!isOwnerToken(room, data.ownerToken)) {
+            return sendError(ws, 'Only the room owner can do this');
+          }
+          const targetId = data.targetClientId;
+          if (typeof targetId !== 'string' || !room.members.has(targetId)) {
+            return sendError(ws, 'Target is not a member of this room');
+          }
+          if (targetId === room.ownerId) {
+            return sendError(ws, 'The owner cannot be removed');
+          }
+          // Send before removing so the target gets the notice too.
+          broadcastToRoom(room, { type: 'member_kicked', roomId: room.id, clientId: targetId });
+          room.members.delete(targetId);
+          const target = clients.get(targetId);
+          if (target) target.roomId = null;
           return;
         }
 
@@ -315,14 +401,15 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
     });
   });
 
-  function roomJoinedPayload(room, keyHolderId) {
+  function roomJoinedPayload(room, keyHolderId, isOwner) {
     return {
       type: 'room_joined',
       roomId: room.id,
       name: room.name,
       // Null when the joiner is alone and must create the room key itself.
       keyHolderId,
-      members: [...room.members.values()].map(memberPublicView),
+      isOwner,
+      members: [...room.members.values()].map((m) => memberPublicView(room, m)),
       history: room.messages,
     };
   }
