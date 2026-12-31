@@ -88,6 +88,8 @@ class RoomController extends ChangeNotifier {
         _changed();
       case 'wrapped_key':
         _onWrappedKey(msg);
+      case 'key_request':
+        _onKeyRequest(msg);
       case 'message':
         _onIncoming(msg);
       case 'room_deleted':
@@ -106,25 +108,54 @@ class RoomController extends ChangeNotifier {
       ..clear()
       ..addAll((msg['history'] as List).cast<Map<String, dynamic>>().map(ChatItem.fromJson));
 
+    // The server always lists us, so the count is never below one.
+    final me = selfId;
+    if (me != null && !members.containsKey(me)) {
+      members[me] = RoomMember(clientId: me, name: '', publicKey: crypto.publicKeyB64);
+    }
+
     final keyHolderId = msg['keyHolderId'] as String?;
     if (keyHolderId == null) {
-      // Nobody else is here, so this member creates the room key.
-      _roomKey = await crypto.newRoomKey();
+      // Nobody else holds the key, so this member creates it: no waiting.
+      _roomKey ??= await crypto.newRoomKey();
       keyState = KeyState.ready;
       _keyTimeout?.cancel();
     } else {
-      // An existing member will send us the key (wrapped_key).
-      keyState = KeyState.exchanging;
-      _keyTimeout?.cancel();
-      _keyTimeout = Timer(const Duration(seconds: 20), () {
-        if (keyState == KeyState.exchanging) {
-          keyState = KeyState.failed;
-          _changed();
-        }
-      });
+      _awaitKey();
     }
     await _decryptPending();
     _changed();
+  }
+
+  /// Waits for a wrapped key, with a timeout so the UI never spins forever.
+  void _awaitKey() {
+    keyState = KeyState.exchanging;
+    _keyTimeout?.cancel();
+    _keyTimeout = Timer(const Duration(seconds: 15), () {
+      if (keyState == KeyState.exchanging) {
+        keyState = KeyState.failed;
+        _changed();
+      }
+    });
+  }
+
+  /// Asks the other members to send the room key again. Used by the retry button.
+  void retryKeyExchange() {
+    if (closed || !joined || _roomKey != null) return;
+    if (members.length <= 1) return; // Nobody to ask: the key is ours to create.
+    _awaitKey();
+    ws.send({'type': 'key_request', 'roomId': roomId});
+    _changed();
+  }
+
+  /// Another member asked for the key: wrap it for them if we hold it.
+  void _onKeyRequest(Map<String, dynamic> msg) {
+    final requester = msg['fromId'] as String?;
+    final key = _roomKey;
+    if (requester == null || key == null || requester == selfId) return;
+    final member = members[requester] ??
+        RoomMember(clientId: requester, name: '', publicKey: msg['publicKey'] as String);
+    _wrapFor(member);
   }
 
   void _onMemberJoined(Map<String, dynamic> msg) {

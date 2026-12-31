@@ -156,27 +156,38 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
         case 'create_room': {
           const name = cleanName(data.name, MAX_ROOM_NAME_LENGTH);
           if (!name) return sendError(ws, 'Room name is required');
+          // Joining the new room leaves any previous one.
+          leaveCurrentRoom(clientId);
           const room = {
             id: randomUUID(),
             name,
             createdAt: Date.now(),
+            creatorId: clientId,
             members: new Map(),
             messages: [],
           };
           rooms.set(room.id, room);
-          return send(ws, { type: 'room_created', room: { id: room.id, name: room.name } });
+          room.members.set(clientId, { clientId, name: client.name, publicKey: client.publicKey });
+          client.roomId = room.id;
+          return send(ws, { type: 'room_created', room: roomSummary(room) });
         }
 
         case 'join_room': {
           const room = rooms.get(data.roomId);
           if (!room) return sendError(ws, 'Room not found');
 
-          if (client.roomId === room.id) {
-            return sendError(ws, 'Already in this room');
-          }
-
           if (!isBase64OfLength(data.publicKey, X25519_KEY_BYTES)) {
             return sendError(ws, 'Invalid public key');
+          }
+
+          // Already a member (e.g. the creator, added by create_room): answer
+          // with the current state instead of an error. Nothing is re-broadcast.
+          if (client.roomId === room.id) {
+            const member = room.members.get(clientId);
+            if (member) member.publicKey = data.publicKey;
+            // The creator makes the key when nobody else holds it yet.
+            const holder = room.creatorId === clientId ? null : keyHolderFor(room, clientId);
+            return send(ws, roomJoinedPayload(room, holder));
           }
           // Joining a room leaves the previous one.
           leaveCurrentRoom(clientId);
@@ -257,6 +268,7 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
             return sendError(ws, 'Invalid wrapped key');
           }
           const target = clients.get(data.toId);
+          if (!target) return sendError(ws, 'Target is not connected');
           return send(target.ws, {
             type: 'wrapped_key',
             roomId: room.id,
@@ -266,6 +278,22 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
             ciphertext: data.ciphertext,
             mac: data.mac,
           });
+        }
+
+        case 'key_request': {
+          // Asks the other members of the room to wrap the room key for us.
+          // The server only relays the request; it never sees key material.
+          const room = rooms.get(client.roomId);
+          if (!room || client.roomId !== data.roomId) {
+            return sendError(ws, 'You are not in this room');
+          }
+          const member = room.members.get(clientId);
+          return broadcastToRoom(room, {
+            type: 'key_request',
+            roomId: room.id,
+            fromId: clientId,
+            publicKey: member.publicKey,
+          }, clientId);
         }
 
         default:

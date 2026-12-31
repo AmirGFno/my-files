@@ -95,8 +95,8 @@ class S {
     'keyExchanging': {'fa': 'در حال تبادل کلید امن...', 'en': 'Exchanging secure keys...'},
     'keyReady': {'fa': 'کانال امن آماده است', 'en': 'Secure channel ready'},
     'keyFailed': {
-      'fa': 'تبادل کلید انجام نشد. از روم خارج شوید و دوباره وارد شوید.',
-      'en': 'Key exchange failed. Leave the room and join again.',
+      'fa': 'تبادل کلید انجام نشد. دوباره تلاش کنید.',
+      'en': 'Key exchange timed out. Tap retry.',
     },
     'waitingKey': {'fa': 'در انتظار کلید...', 'en': 'Waiting for key...'},
     'cannotDecrypt': {'fa': 'رمزگشایی ممکن نیست', 'en': 'Cannot decrypt'},
