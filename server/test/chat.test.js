@@ -331,3 +331,11 @@ test('key_request is relayed only to the other members of the room', async () =>
   a.ws.close();
   b.ws.close();
 });
+
+test('welcome carries the protocol version', async () => {
+  const ws = await connect();
+  send(ws, { type: 'join', name: 'Ver', publicKey: publicKey() });
+  const welcome = await next(ws, 'welcome');
+  assert.equal(welcome.protocol, 2);
+  ws.close();
+});

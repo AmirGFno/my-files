@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
@@ -12,13 +13,28 @@ import 'ws_service.dart';
 /// Whether this device has the room key yet.
 enum KeyState { exchanging, ready, failed }
 
+/// Whether this device has been accepted into the room by the host.
+enum JoinState { joining, joined, failed }
+
+/// Seconds to wait for the host to answer join_room.
+const Duration kJoinTimeout = Duration(seconds: 8);
+
+/// Seconds to wait for a wrapped key before the UI offers a retry.
+const Duration kKeyTimeout = Duration(seconds: 15);
+
+/// Seconds to wait for the host to echo our own message back.
+const Duration kSendTimeout = Duration(seconds: 10);
+
+/// Same cap as the host keeps.
+const int kMaxMessages = 100;
+
 class RoomMember {
   const RoomMember({required this.clientId, required this.name, required this.publicKey});
 
   factory RoomMember.fromJson(Map<String, dynamic> json) {
     return RoomMember(
       clientId: json['clientId'] as String,
-      name: json['name'] as String,
+      name: json['name']?.toString() ?? '',
       publicKey: json['publicKey'] as String,
     );
   }
@@ -38,12 +54,16 @@ class RoomEvent {
 
 /// Chat state and end-to-end encryption logic for one open room.
 ///
+/// Flow: join_room -> room_joined. If nobody else holds the key (keyHolderId
+/// is null) this device creates it at once. Otherwise it waits for a
+/// wrapped_key from the holder, and can ask again with key_request.
+///
 /// The room key exists only in this object's memory. It is dropped when the
 /// user leaves or the room is deleted.
 class RoomController extends ChangeNotifier {
   RoomController({required this.ws, required this.crypto, required this.roomId}) {
     _sub = ws.messages.listen(_onMessage);
-    ws.send({'type': 'join_room', 'roomId': roomId, 'publicKey': crypto.publicKeyB64});
+    _sendJoin();
   }
 
   final WsService ws;
@@ -52,14 +72,17 @@ class RoomController extends ChangeNotifier {
 
   final Map<String, RoomMember> members = {};
   final List<ChatItem> messages = [];
+  JoinState joinState = JoinState.joining;
   KeyState keyState = KeyState.exchanging;
-  bool joined = false;
+  String? joinError;
   bool closed = false;
 
   final StreamController<RoomEvent> _events = StreamController<RoomEvent>.broadcast();
   final Random _random = Random.secure();
   StreamSubscription<Map<String, dynamic>>? _sub;
+  Timer? _joinTimer;
   Timer? _keyTimeout;
+  final Map<String, Timer> _sendTimers = {};
   SecretKey? _roomKey;
   bool _disposed = false;
 
@@ -67,13 +90,52 @@ class RoomController extends ChangeNotifier {
 
   String? get selfId => ws.clientId;
 
+  bool get joined => joinState == JoinState.joined;
+
   bool get canSend => joined && !closed && keyState == KeyState.ready && _roomKey != null;
+
+  /// Member count including this device; never below one once joined.
+  int get memberCount => members.isEmpty ? (joined ? 1 : 0) : members.length;
+
+  // ---------------------------------------------------------------- join
+
+  void _sendJoin() {
+    joinState = JoinState.joining;
+    joinError = null;
+    _joinTimer?.cancel();
+    _joinTimer = Timer(kJoinTimeout, () {
+      if (joinState == JoinState.joining) _failJoin(S.t('joinTimeout'));
+    });
+    final sent = ws.send({'type': 'join_room', 'roomId': roomId, 'publicKey': crypto.publicKeyB64});
+    if (!sent) _failJoin(S.t('notConnected'));
+    _changed();
+  }
+
+  /// Sends join_room again after a failed or timed-out join.
+  void retryJoin() {
+    if (closed) return;
+    _sendJoin();
+  }
+
+  void _failJoin(String reason) {
+    _joinTimer?.cancel();
+    joinState = JoinState.failed;
+    joinError = reason;
+    _changed();
+  }
+
+  // ------------------------------------------------------------ messages
 
   void _onMessage(Map<String, dynamic> msg) {
     if (_disposed) return;
     final type = msg['type'];
     if (type == 'error') {
-      _emit(RoomEvent(msg['message']?.toString() ?? S.t('connectFailed')));
+      final text = msg['message']?.toString() ?? S.t('connectFailed');
+      if (joinState == JoinState.joining) {
+        _failJoin(text);
+      } else {
+        _emit(RoomEvent(text));
+      }
       return;
     }
     if (msg['roomId'] != roomId) return;
@@ -84,8 +146,7 @@ class RoomController extends ChangeNotifier {
       case 'member_joined':
         _onMemberJoined(msg);
       case 'member_left':
-        members.remove(msg['clientId']);
-        _changed();
+        _onMemberLeft(msg);
       case 'wrapped_key':
         _onWrappedKey(msg);
       case 'key_request':
@@ -98,40 +159,84 @@ class RoomController extends ChangeNotifier {
   }
 
   Future<void> _onJoined(Map<String, dynamic> msg) async {
-    joined = true;
-    members.clear();
-    for (final raw in (msg['members'] as List).cast<Map<String, dynamic>>()) {
-      final member = RoomMember.fromJson(raw);
-      members[member.clientId] = member;
-    }
-    messages
-      ..clear()
-      ..addAll((msg['history'] as List).cast<Map<String, dynamic>>().map(ChatItem.fromJson));
+    try {
+      _joinTimer?.cancel();
+      members.clear();
+      final rawMembers = msg['members'];
+      if (rawMembers is List) {
+        for (final raw in rawMembers) {
+          if (raw is Map) {
+            final member = RoomMember.fromJson(raw.cast<String, dynamic>());
+            members[member.clientId] = member;
+          }
+        }
+      }
+      // The host always lists us. Still, never show a room with no members.
+      final me = selfId;
+      if (me != null && !members.containsKey(me)) {
+        members[me] = RoomMember(clientId: me, name: '', publicKey: crypto.publicKeyB64);
+      }
 
-    // The server always lists us, so the count is never below one.
-    final me = selfId;
-    if (me != null && !members.containsKey(me)) {
-      members[me] = RoomMember(clientId: me, name: '', publicKey: crypto.publicKeyB64);
-    }
+      final rawHistory = msg['history'];
+      final history = rawHistory is List
+          ? rawHistory.whereType<Map>().map((m) => ChatItem.fromJson(m.cast<String, dynamic>())).toList()
+          : <ChatItem>[];
+      messages
+        ..clear()
+        ..addAll(history);
 
-    final keyHolderId = msg['keyHolderId'] as String?;
-    if (keyHolderId == null) {
-      // Nobody else holds the key, so this member creates it: no waiting.
-      _roomKey ??= await crypto.newRoomKey();
-      keyState = KeyState.ready;
-      _keyTimeout?.cancel();
-    } else {
-      _awaitKey();
+      joinState = JoinState.joined;
+      joinError = null;
+
+      final keyHolderId = msg['keyHolderId'] as String?;
+      if (keyHolderId == null) {
+        // Nobody else holds the key: this device creates it right away.
+        await _createKey();
+      } else if (_roomKey == null) {
+        _awaitKey();
+      }
+      await _decryptPending();
+    } catch (_) {
+      _failJoin(S.t('joinFailed'));
+      return;
     }
-    await _decryptPending();
     _changed();
+  }
+
+  void _onMemberJoined(Map<String, dynamic> msg) {
+    final raw = msg['member'];
+    if (raw is! Map) return;
+    final member = RoomMember.fromJson(raw.cast<String, dynamic>());
+    members[member.clientId] = member;
+    _changed();
+    // The designated holder (the oldest member) shares the room key with the newcomer.
+    if (msg['keyHolderId'] == selfId && _roomKey != null) {
+      _wrapFor(member);
+    }
+  }
+
+  void _onMemberLeft(Map<String, dynamic> msg) {
+    members.remove(msg['clientId']);
+    if (keyState == KeyState.exchanging) {
+      // The holder may have left before sending the key: ask again, or take over alone.
+      retryKeyExchange();
+    }
+    _changed();
+  }
+
+  // ------------------------------------------------------------ key flow
+
+  Future<void> _createKey() async {
+    _roomKey ??= await crypto.newRoomKey();
+    _keyTimeout?.cancel();
+    keyState = KeyState.ready;
   }
 
   /// Waits for a wrapped key, with a timeout so the UI never spins forever.
   void _awaitKey() {
     keyState = KeyState.exchanging;
     _keyTimeout?.cancel();
-    _keyTimeout = Timer(const Duration(seconds: 15), () {
+    _keyTimeout = Timer(kKeyTimeout, () {
       if (keyState == KeyState.exchanging) {
         keyState = KeyState.failed;
         _changed();
@@ -139,10 +244,14 @@ class RoomController extends ChangeNotifier {
     });
   }
 
-  /// Asks the other members to send the room key again. Used by the retry button.
+  /// Asks the other members to send the room key again (retry button).
+  /// When this device is alone, it creates the key itself.
   void retryKeyExchange() {
     if (closed || !joined || _roomKey != null) return;
-    if (members.length <= 1) return; // Nobody to ask: the key is ours to create.
+    if (members.length <= 1) {
+      _createKey().then((_) => _changed());
+      return;
+    }
     _awaitKey();
     ws.send({'type': 'key_request', 'roomId': roomId});
     _changed();
@@ -151,21 +260,11 @@ class RoomController extends ChangeNotifier {
   /// Another member asked for the key: wrap it for them if we hold it.
   void _onKeyRequest(Map<String, dynamic> msg) {
     final requester = msg['fromId'] as String?;
-    final key = _roomKey;
-    if (requester == null || key == null || requester == selfId) return;
-    final member = members[requester] ??
-        RoomMember(clientId: requester, name: '', publicKey: msg['publicKey'] as String);
-    _wrapFor(member);
-  }
-
-  void _onMemberJoined(Map<String, dynamic> msg) {
-    final member = RoomMember.fromJson(msg['member'] as Map<String, dynamic>);
-    members[member.clientId] = member;
-    _changed();
-    // The designated holder (the oldest member) shares the room key with the newcomer.
-    if (msg['keyHolderId'] == selfId && _roomKey != null) {
-      _wrapFor(member);
-    }
+    if (requester == null || requester == selfId || _roomKey == null) return;
+    final known = members[requester];
+    final publicKey = known?.publicKey ?? msg['publicKey'] as String?;
+    if (publicKey == null) return;
+    _wrapFor(known ?? RoomMember(clientId: requester, name: '', publicKey: publicKey));
   }
 
   Future<void> _wrapFor(RoomMember member) async {
@@ -219,12 +318,25 @@ class RoomController extends ChangeNotifier {
     _changed();
   }
 
-  Future<void> _onIncoming(Map<String, dynamic> msg) async {
+  // ------------------------------------------------------------ chat items
+
+  void _onIncoming(Map<String, dynamic> msg) {
     final item = ChatItem.fromJson(msg);
+    // Our own message comes back as an echo: mark it delivered instead of adding it twice.
+    final index = messages.indexWhere((m) => m.id == item.id);
+    if (index >= 0) {
+      messages[index].sendStatus = SendStatus.sent;
+      _sendTimers.remove(item.id)?.cancel();
+      _changed();
+      return;
+    }
     messages.add(item);
-    _changed();
+    if (messages.length > kMaxMessages) {
+      messages.removeRange(0, messages.length - kMaxMessages);
+    }
     if (_roomKey != null) {
-      await _decrypt(item);
+      _decrypt(item).then((_) => _changed());
+    } else {
       _changed();
     }
   }
@@ -233,7 +345,7 @@ class RoomController extends ChangeNotifier {
     final key = _roomKey;
     if (key == null) return;
     try {
-      item.text = await crypto.decryptMessage(
+      final plain = await crypto.decryptMessage(
         roomKey: key,
         roomId: roomId,
         senderId: item.senderId,
@@ -242,10 +354,28 @@ class RoomController extends ChangeNotifier {
         ciphertext: item.ciphertext,
         mac: item.mac,
       );
+      _applyPlain(item, plain);
       item.state = ItemState.ready;
     } catch (_) {
       item.state = ItemState.failed;
     }
+  }
+
+  /// Plaintext envelope: `{"v":1,"text":...,"replyTo":{...}}`. Older plain
+  /// text (no envelope) is shown as it is.
+  void _applyPlain(ChatItem item, String plain) {
+    try {
+      final obj = jsonDecode(plain);
+      if (obj is Map && obj['v'] == 1 && obj['text'] is String) {
+        item.text = obj['text'] as String;
+        final reply = obj['replyTo'];
+        if (reply is Map) item.replyTo = ReplyRef.fromJson(reply.cast<String, dynamic>());
+        return;
+      }
+    } catch (_) {
+      // Not JSON: legacy plain text.
+    }
+    item.text = plain;
   }
 
   Future<void> _decryptPending() async {
@@ -256,21 +386,46 @@ class RoomController extends ChangeNotifier {
     }
   }
 
-  /// Encrypts and sends [text]. The host echoes it back to everyone, including us.
-  Future<void> send(String text) async {
+  /// Encrypts and sends [text], optionally as a reply. The item appears
+  /// immediately as "sending" and becomes "sent" when the host echoes it back.
+  Future<void> send(String text, {ReplyRef? replyTo}) async {
     final key = _roomKey;
     final me = selfId;
     if (!canSend || key == null || me == null) return;
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final id = _newId();
+    final envelope = jsonEncode({
+      'v': 1,
+      'text': trimmed,
+      if (replyTo != null) 'replyTo': replyTo.toJson(),
+    });
     final blob = await crypto.encryptMessage(
       roomKey: key,
       roomId: roomId,
       senderId: me,
       timestamp: timestamp,
-      plaintext: text,
+      plaintext: envelope,
     );
-    ws.send({
+
+    final item = ChatItem(
+      id: id,
+      senderId: me,
+      senderName: '',
+      timestamp: timestamp,
+      iv: blob.iv,
+      ciphertext: blob.ciphertext,
+      mac: blob.mac,
+    )
+      ..state = ItemState.ready
+      ..text = trimmed
+      ..replyTo = replyTo
+      ..sendStatus = SendStatus.sending;
+    messages.add(item);
+
+    final sent = ws.send({
       'type': 'message',
       'roomId': roomId,
       'id': id,
@@ -279,6 +434,17 @@ class RoomController extends ChangeNotifier {
       'mac': blob.mac,
       'timestamp': timestamp,
     });
+    if (!sent) {
+      item.sendStatus = SendStatus.failed;
+    } else {
+      _sendTimers[id] = Timer(kSendTimeout, () {
+        if (item.sendStatus == SendStatus.sending) {
+          item.sendStatus = SendStatus.failed;
+          _changed();
+        }
+      });
+    }
+    _changed();
   }
 
   /// Tells the host we are leaving and drops the room key.
@@ -294,9 +460,19 @@ class RoomController extends ChangeNotifier {
     closed = true;
     _roomKey = null;
     _keyTimeout?.cancel();
+    _joinTimer?.cancel();
+    _cancelSendTimers();
     members.clear();
+    messages.clear();
     _emit(RoomEvent(S.t('roomClosed'), roomClosed: true));
     _changed();
+  }
+
+  void _cancelSendTimers() {
+    for (final timer in _sendTimers.values) {
+      timer.cancel();
+    }
+    _sendTimers.clear();
   }
 
   void _changed() {
@@ -316,6 +492,8 @@ class RoomController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _keyTimeout?.cancel();
+    _joinTimer?.cancel();
+    _cancelSendTimers();
     _sub?.cancel();
     _roomKey = null;
     _events.close();

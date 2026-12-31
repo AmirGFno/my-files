@@ -104,5 +104,22 @@ class S {
     'roomClosed': {'fa': 'این روم بسته شد.', 'en': 'This room was closed.'},
     'keyReceiveFailed': {'fa': 'کلید روم دریافت نشد.', 'en': 'Could not receive the room key.'},
     'keyShareFailed': {'fa': 'ارسال کلید به عضو جدید انجام نشد.', 'en': 'Could not share the room key with the new member.'},
+    'joiningRoom': {'fa': 'در حال ورود به روم...', 'en': 'Joining room...'},
+    'joinTimeout': {'fa': 'سرور به ورود به روم پاسخ نداد.', 'en': 'The server did not answer the join request.'},
+    'joinFailed': {'fa': 'ورود به روم انجام نشد.', 'en': 'Could not join the room.'},
+    'notConnected': {'fa': 'اتصال به سرور قطع است.', 'en': 'Not connected to the server.'},
+    'protocolMismatch': {
+      'fa': 'سرور قدیمی روی این پورت در حال اجراست. آن را ببندید و برنامه را دوباره باز کنید.',
+      'en': 'An old server is running on this port. Close it and restart the app.',
+    },
+    'reply': {'fa': 'پاسخ', 'en': 'Reply'},
+    'copyText': {'fa': 'کپی متن', 'en': 'Copy text'},
+    'replyingTo': {'fa': 'پاسخ به {name}', 'en': 'Replying to {name}'},
+    'jumpToLatest': {'fa': 'رفتن به آخرین پیام', 'en': 'Jump to latest'},
+    'sending': {'fa': 'در حال ارسال', 'en': 'Sending'},
+    'sent': {'fa': 'ارسال شد', 'en': 'Sent'},
+    'sendFailed': {'fa': 'ارسال نشد', 'en': 'Not sent'},
+    'quotedMissing': {'fa': 'پیام اصلی در دسترس نیست', 'en': 'Original message not available'},
+    'today': {'fa': 'امروز', 'en': 'Today'},
   };
 }

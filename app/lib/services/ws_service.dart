@@ -9,6 +9,9 @@ import '../i18n/strings.dart';
 /// Connection state of the chat host.
 enum ConnStatus { disconnected, connecting, connected }
 
+/// Wire protocol version. Must match PROTOCOL_VERSION in server/index.js.
+const int kProtocolVersion = 2;
+
 /// Thin wrapper around one WebSocket connection to the chat host.
 ///
 /// Every server message is decoded from JSON and published on [messages].
@@ -69,6 +72,11 @@ class WsService {
       return; // Ignore malformed frames.
     }
     if (msg['type'] == 'welcome') {
+      if (msg['protocol'] != kProtocolVersion) {
+        // An old server is still running on this port (for example from an earlier build).
+        if (!welcome.isCompleted) welcome.completeError(S.t('protocolMismatch'));
+        return;
+      }
       clientId = msg['clientId'] as String?;
       if (!welcome.isCompleted) welcome.complete();
       return;
@@ -91,11 +99,12 @@ class WsService {
     status.value = ConnStatus.disconnected;
   }
 
-  /// Sends a JSON message. No-op when not connected.
-  void send(Map<String, dynamic> payload) {
+  /// Sends a JSON message. Returns false (and sends nothing) when not connected.
+  bool send(Map<String, dynamic> payload) {
     final channel = _channel;
-    if (channel == null || !isConnected) return;
+    if (channel == null || !isConnected) return false;
     channel.sink.add(jsonEncode(payload));
+    return true;
   }
 
   /// Closes the connection and resets state.
