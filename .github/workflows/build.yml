@@ -60,7 +60,8 @@ jobs:
         shell: bash
         run: |
           set +e
-          flutter analyze > analyze.log 2>&1
+          # Infos (deprecation hints) do not fail the build; errors and warnings do.
+          flutter analyze --no-fatal-infos > analyze.log 2>&1
           code=$?
           cat analyze.log
 

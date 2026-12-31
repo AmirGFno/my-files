@@ -13,7 +13,7 @@ enum Phase { loading, idle, connecting, connected, failed }
 /// Exposes the [AppController] to the widget tree. Widgets that call
 /// [AppScope.of] rebuild whenever the controller notifies.
 class AppScope extends InheritedNotifier<AppController> {
-  AppScope({super.key, required AppController controller, required super.child})
+  const AppScope({super.key, required AppController controller, required super.child})
       : super(notifier: controller);
 
   /// Reads the controller and subscribes to its changes.
