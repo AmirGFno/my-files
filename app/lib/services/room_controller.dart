@@ -187,7 +187,7 @@ class RoomController extends ChangeNotifier {
   /// Messages waiting to be saved until they decrypt (file storage is off).
   final Set<String> _deferredSave = {};
   final Map<String, _Outgoing> _outgoing = {};
-  final Map<String, _Incoming> _incoming = {};
+  final Map<String, _Incoming> _incomingFiles = {};
   bool _historyRequested = false;
   int _historyRetries = 0;
   _IncomingHistory? _incoming;
@@ -583,7 +583,7 @@ class RoomController extends ChangeNotifier {
         ..replyTo = null;
       final transfer = item.transferId;
       if (transfer != null) {
-        _incoming.remove(transfer);
+        _incomingFiles.remove(transfer);
         store.deleteFileBlob(roomId, transfer).catchError((_) {});
       }
       stubs.add(item);
@@ -916,7 +916,7 @@ class RoomController extends ChangeNotifier {
     final chunks = msg['chunks'];
     if (id is! String || from is! String || size is! int || chunkSize is! int || chunks is! int) return;
     if (from == selfId) return;
-    _incoming[id] = _Incoming(size: size, chunkSize: chunkSize, chunks: chunks);
+    _incomingFiles[id] = _Incoming(size: size, chunkSize: chunkSize, chunks: chunks);
     messages.add(
       ChatItem(
         id: 'xfer-$id',
@@ -940,7 +940,7 @@ class RoomController extends ChangeNotifier {
     if (data.length <= kFileFrameHeader || data[0] != kFileFrameTag) return;
     final id = _hex(data, 1, 17);
     final index = ByteData.sublistView(data, 17, 21).getUint32(0, Endian.big);
-    final incoming = _incoming[id];
+    final incoming = _incomingFiles[id];
     if (incoming == null || index != incoming.parts.length || index >= incoming.chunks) return;
     incoming.parts.add(Uint8List.fromList(data.sublist(kFileFrameHeader)));
     final item = _itemForTransfer(id);
@@ -951,7 +951,7 @@ class RoomController extends ChangeNotifier {
   void _onFileCancel(Map<String, dynamic> msg) {
     final id = msg['transferId'];
     if (id is! String) return;
-    _incoming.remove(id);
+    _incomingFiles.remove(id);
     final out = _outgoing.remove(id);
     out?.cancel();
     messages.removeWhere((m) => m.id == 'xfer-$id');
@@ -979,7 +979,7 @@ class RoomController extends ChangeNotifier {
     final size = item.fileSize;
     if (id == null || size <= 0) return;
     try {
-      final incoming = _incoming[id];
+      final incoming = _incomingFiles[id];
       final chunkSize = incoming?.chunkSize ?? kFileChunkSize;
       final chunks = (size + chunkSize - 1) ~/ chunkSize;
       var parts = incoming != null && incoming.parts.length == chunks ? incoming.parts : null;
@@ -1000,7 +1000,7 @@ class RoomController extends ChangeNotifier {
       final bytes = out.takeBytes();
       if (bytes.length != size) return;
 
-      _incoming.remove(id);
+      _incomingFiles.remove(id);
       item.file = FileRef(
         name: item.fileName ?? 'file',
         mime: item.fileMime ?? 'application/octet-stream',
