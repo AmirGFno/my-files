@@ -881,6 +881,7 @@ class _ChatScreenState extends State<ChatScreen> {
                               onRetryKey: () {
                                 if (!_room.requestKeyAgain()) _snack(S.t('keyNoOneOnline'));
                               },
+                              onCancelTransfer: () => _room.cancelFile(item),
                             ),
                           );
                         },
@@ -1098,6 +1099,7 @@ class _Bubble extends StatelessWidget {
     required this.onQuoteTap,
     required this.onOpenFile,
     required this.onRetryKey,
+    required this.onCancelTransfer,
   });
 
   final ChatItem item;
@@ -1107,13 +1109,22 @@ class _Bubble extends StatelessWidget {
   final void Function(String id) onQuoteTap;
   final void Function(FileRef file) onOpenFile;
   final void Function() onRetryKey;
+  final void Function() onCancelTransfer;
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
     final file = item.file;
+    final progress = item.transferProgress;
 
-    final Widget body = switch (item.state) {
+    final Widget body = progress != null
+        ? _TransferBody(
+            name: item.fileName ?? '',
+            progress: progress,
+            palette: p,
+            onCancel: mine ? onCancelTransfer : null,
+          )
+        : switch (item.state) {
       ItemState.pending => Text(
           S.t('waitingKey'),
           style: TextStyle(color: p.textMuted, fontStyle: FontStyle.italic),
@@ -1136,6 +1147,10 @@ class _Bubble extends StatelessWidget {
           style: TextStyle(color: p.textMuted, fontStyle: FontStyle.italic),
         ),
       ItemState.unavailable => Text(
+          S.t('fileNotSaved'),
+          style: TextStyle(color: p.textMuted, fontStyle: FontStyle.italic),
+        ),
+      ItemState.ready when item.transferId != null => Text(
           S.t('fileNotSaved'),
           style: TextStyle(color: p.textMuted, fontStyle: FontStyle.italic),
         ),
@@ -1358,3 +1373,46 @@ class _StatusIcon extends StatelessWidget {
     return Tooltip(message: label, child: Icon(icon, size: 13, color: color));
   }
 }
+
+/// Progress of a chunked file being sent or received, with cancel for the sender.
+class _TransferBody extends StatelessWidget {
+  const _TransferBody({required this.name, required this.progress, required this.palette, this.onCancel});
+
+  final String name;
+  final double progress;
+  final Palette palette;
+  final VoidCallback? onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final value = progress.clamp(0.0, 1.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          name.isEmpty ? S.t('fileTransferring') : name,
+          style: TextStyle(color: p.text, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          width: 220,
+          child: LinearProgressIndicator(
+            value: value,
+            color: p.accent,
+            backgroundColor: p.accent.withValues(alpha: 0.15),
+          ),
+        ),
+        Row(
+          children: [
+            Text(localDigits('${(value * 100).round()}%'), style: TextStyle(color: p.textMuted, fontSize: 12)),
+            const Spacer(),
+            if (onCancel != null) TextButton(onPressed: onCancel, child: Text(S.t('cancel'))),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
