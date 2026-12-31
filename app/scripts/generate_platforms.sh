@@ -41,13 +41,15 @@ if [ -d android ]; then
   # Plugins compiled against an older compileSdk (file_picker 8.x: 34) fail the
   # AAR metadata check once the template needs API 36. Raise compileSdk for
   # every Android subproject from the root build file. Safe to repeat.
+  # :app is already evaluated by the template's evaluationDependsOn, so apply
+  # immediately in that case (afterEvaluate would throw).
   if [ -f android/build.gradle.kts ] && ! grep -q "raiseSubprojectCompileSdk" android/build.gradle.kts; then
     cat >> android/build.gradle.kts <<'KTS'
 
 // raiseSubprojectCompileSdk: plugins must compile against API 36 (AAR metadata check).
 subprojects {
-    afterEvaluate {
-        // Reflection on setCompileSdk: works across AGP versions without naming their DSL types.
+    fun raiseCompileSdk() {
+        // Reflection on setCompileSdk works across AGP versions without naming their DSL types.
         val ext = extensions.findByName("android")
         if (ext != null) {
             ext.javaClass.methods
@@ -55,18 +57,20 @@ subprojects {
                 ?.invoke(ext, 36)
         }
     }
+    if (state.executed) raiseCompileSdk() else afterEvaluate { raiseCompileSdk() }
 }
 KTS
   elif [ -f android/build.gradle ] && ! grep -q "raiseSubprojectCompileSdk" android/build.gradle; then
     cat >> android/build.gradle <<'GRADLE'
 
 // raiseSubprojectCompileSdk: plugins must compile against API 36 (AAR metadata check).
-subprojects {
-    afterEvaluate { p ->
+subprojects { p ->
+    def raise = {
         if (p.hasProperty('android')) {
             p.android.compileSdk = 36
         }
     }
+    if (p.state.executed) { raise() } else { p.afterEvaluate { raise() } }
 }
 GRADLE
   fi
