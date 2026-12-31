@@ -1,0 +1,198 @@
+import 'package:flutter/widgets.dart';
+
+import '../i18n/strings.dart';
+import '../services/crypto_service.dart';
+import '../services/local_host.dart';
+import '../services/settings_store.dart';
+import '../services/ws_service.dart';
+import '../theme/palette.dart';
+
+/// Where the app is in its lifecycle.
+enum Phase { loading, idle, connecting, connected, failed }
+
+/// Exposes the [AppController] to the widget tree. Widgets that call
+/// [AppScope.of] rebuild whenever the controller notifies.
+class AppScope extends InheritedNotifier<AppController> {
+  AppScope({super.key, required AppController controller, required super.child})
+      : super(notifier: controller);
+
+  /// Reads the controller and subscribes to its changes.
+  static AppController of(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<AppScope>();
+    assert(scope != null, 'AppScope is missing above this widget');
+    return scope!.notifier!;
+  }
+
+  /// Reads the controller without subscribing. Use in initState only.
+  static AppController read(BuildContext context) {
+    final scope = context.getInheritedWidgetOfExactType<AppScope>();
+    assert(scope != null, 'AppScope is missing above this widget');
+    return scope!.notifier!;
+  }
+}
+
+/// App-wide state: saved settings, the shared connection, theme and language.
+class AppController extends ChangeNotifier {
+  final WsService ws = WsService();
+  final CryptoService crypto = CryptoService();
+  final LocalHost localHost = LocalHost();
+  final SettingsStore _store = SettingsStore();
+
+  Phase phase = Phase.loading;
+
+  /// Message for the failed or disconnected state.
+  String? error;
+
+  /// Short progress text while connecting (e.g. starting the local server).
+  String? progress;
+
+  /// Saved server address. Null until the first successful connection.
+  String? host;
+  String? name;
+
+  String theme = 'clean';
+  String language = 'fa';
+
+  /// Windows only: this machine's address for other devices, e.g. ws://192.168.1.50:8080.
+  String? localAddress;
+
+  Palette get palette => Palette.of(theme);
+  bool get isHacker => theme == 'hacker';
+
+  Future<void> init() async {
+    final saved = await _store.load();
+    theme = saved.theme;
+    language = saved.language;
+    S.setLanguage(language);
+    host = saved.host;
+    name = saved.name;
+    ws.status.addListener(_onWsStatus);
+
+    try {
+      await crypto.init();
+    } catch (_) {
+      error = S.t('keyStoreFailed');
+      phase = Phase.failed;
+      notifyListeners();
+      return;
+    }
+
+    if (LocalHost.supported) {
+      final ip = await localHost.preferredLanIp();
+      localAddress = ip == null ? null : 'ws://$ip:${LocalHost.port}';
+    }
+
+    if (host != null && name != null) {
+      await connectWith(host!, name!);
+    } else {
+      phase = Phase.idle;
+      notifyListeners();
+    }
+  }
+
+  void _onWsStatus() {
+    // The connection dropped after we were connected: show it and fall back.
+    if (phase == Phase.connected && ws.status.value == ConnStatus.disconnected) {
+      error = S.t('connectionLost');
+      phase = Phase.failed;
+      notifyListeners();
+    }
+  }
+
+  /// Adds the ws:// scheme when the user typed only host:port.
+  static String normalizeUrl(String raw) {
+    final value = raw.trim();
+    if (value.startsWith('ws://') || value.startsWith('wss://')) return value;
+    return 'ws://$value';
+  }
+
+  /// Connects and joins. Saves the address and name only on success.
+  /// Returns the error message, or null on success.
+  Future<String?> connectWith(String rawHost, String userName) async {
+    final url = normalizeUrl(rawHost);
+    phase = Phase.connecting;
+    error = null;
+    progress = null;
+    notifyListeners();
+    try {
+      if (LocalHost.supported && await localHost.isThisMachine(url)) {
+        progress = S.t('startingLocalServer');
+        notifyListeners();
+        await localHost.ensureRunning();
+      }
+      progress = null;
+      await ws.connect(url, userName, crypto.publicKeyB64);
+      host = url;
+      name = userName;
+      await _store.saveConnection(url, userName);
+      phase = Phase.connected;
+      error = null;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      error = e is LocalHostException ? e.message : (ws.lastError ?? S.t('connectFailed'));
+      progress = null;
+      phase = Phase.failed;
+      notifyListeners();
+      return error;
+    }
+  }
+
+  /// Applies the settings form. Returns an error message, or null on success.
+  Future<String?> submitConfig({
+    required String host,
+    required String name,
+    required String theme,
+    required String language,
+  }) async {
+    await setTheme(theme);
+    await setLanguage(language);
+
+    final trimmedName = name.trim();
+    if (trimmedName.isEmpty) return S.t('nameRequired');
+    if (host.trim().isEmpty) return S.t('hostRequired');
+
+    final url = normalizeUrl(host);
+    // Nothing changed on the connection: just keep the current session.
+    if (phase == Phase.connected && url == this.host && trimmedName == this.name) {
+      return null;
+    }
+    return connectWith(url, trimmedName);
+  }
+
+  void retry() {
+    final h = host;
+    final n = name;
+    if (h != null && n != null) {
+      connectWith(h, n);
+    }
+  }
+
+  /// User pressed "disconnect". Keeps saved settings and shows the reconnect screen.
+  Future<void> disconnectByUser() async {
+    phase = Phase.failed;
+    error = S.t('disconnectedByUser');
+    notifyListeners();
+    await ws.disconnect();
+  }
+
+  Future<void> setTheme(String value) async {
+    theme = value;
+    await _store.saveTheme(value);
+    notifyListeners();
+  }
+
+  Future<void> setLanguage(String value) async {
+    language = value;
+    S.setLanguage(value);
+    await _store.saveLanguage(value);
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    ws.status.removeListener(_onWsStatus);
+    ws.disconnect();
+    super.dispose();
+  }
+}

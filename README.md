@@ -1,153 +1,172 @@
-# اپ چت محلی (Flutter + WebSocket)
+# چت محلی (Flutter + WebSocket + E2EE)
 
-یک اپ چت ساده برای ویندوز و اندروید که به یک سرور WebSocket در شبکه محلی (LAN) وصل می‌شود.
-کاربران می‌توانند روم بسازند، وارد روم‌های فعال شوند و به‌صورت زنده گفتگو کنند.
+یک اپ چت برای ویندوز و اندروید که به سرور WebSocket در شبکهٔ محلی (LAN) وصل می‌شود.
+روم بسازید، وارد روم‌های فعال شوید و زنده گفتگو کنید. پیام‌ها **سرتاسری رمزنگاری** می‌شوند:
+سرور هرگز متن پیام را نمی‌بیند.
 
-> **هیچ داده‌ای ذخیره نمی‌شود.** روم‌ها و پیام‌ها فقط در حافظهٔ RAM سرور نگه‌داری می‌شوند
-> و با ری‌استارت سرور پاک می‌شوند. اپ کلاینت هم فقط آدرس هاست و نام نمایشی را ذخیره می‌کند.
+> **هیچ داده‌ای ذخیره نمی‌شود.** روم‌ها و پیام‌های رمزشده فقط در RAM سرور هستند و با ری‌استارت پاک می‌شوند.
+> کلید روم فقط در RAM اپ است و با خروج از روم یا حذف روم پاک می‌شود.
+> روی دستگاه فقط **آدرس سرور، نام نمایشی، تم، زبان** و **کلید خصوصی دستگاه** (در حافظهٔ امن) ذخیره می‌شوند.
 
 ## ساختار پروژه
 
 ```
-server/                 سرور Node.js (ws)
+server/                      سرور Node.js (ws) + تست‌ها
   index.js
   test/chat.test.js
-app/                    اپ Flutter (ویندوز و اندروید)
+app/                         اپ Flutter (ویندوز و اندروید)
   lib/
-    main.dart
-    screens/            connect_screen, rooms_screen, chat_screen
-    services/ws_service.dart
-    models/chat_message.dart
+    main.dart                نقطهٔ ورود و تعیین صفحهٔ اول
+    app/app_controller.dart  وضعیت برنامه، اتصال، تم و زبان
+    services/
+      ws_service.dart        اتصال WebSocket
+      crypto_service.dart    X25519 + HKDF + AES-256-GCM
+      room_controller.dart   وضعیت روم، تبادل کلید و پیام‌های رمزشده
+      local_host.dart        اجرای خودکار سرور در ویندوز
+      settings_store.dart    ذخیرهٔ تنظیمات غیرحساس
+    screens/                 تنظیمات، اتصال، روم‌ها، چت
+    i18n/strings.dart        متن‌های فارسی و انگلیسی
+    theme/palette.dart       تم هکری و تم تمیز
+  assets/fonts/              JetBrains Mono (SIL OFL، آفلاین)
   scripts/generate_platforms.sh   ساخت پوشه‌های android/ و windows/
-.github/workflows/build.yml       ساخت خودکار APK و نسخهٔ ویندوز
+.github/workflows/build.yml  تست سرور، APK اندروید، بستهٔ ویندوز
 ```
 
-## ۱. اجرای سرور (Host)
+---
 
-سرور را روی کامپیوتری اجرا کنید که بقیهٔ دستگاه‌ها به آن دسترسی شبکهٔ محلی دارند.
+## ۱. اجرای سرور
+
 نیاز به Node.js نسخهٔ ۱۸ یا بالاتر دارد.
 
 ```bash
 cd server
 npm install
-npm start
+npm start          # پیش‌فرض: پورت 8080 روی 0.0.0.0
+PORT=9000 npm start   # تغییر پورت
+npm test           # تست‌های پروتکل
 ```
 
-به‌طور پیش‌فرض روی پورت `8080` و همهٔ آدرس‌های شبکه (`0.0.0.0`) گوش می‌دهد.
-برای تغییر پورت:
+## ۲. نسخهٔ ویندوز: سرور داخلی
 
-```bash
-# Linux / macOS
-PORT=9000 npm start
-
-# Windows (PowerShell)
-$env:PORT=9000; npm start
-```
-
-تست‌های سرور:
-
-```bash
-npm test
-```
-
-## ۲. پیدا کردن IP کامپیوتر هاست
-
-- **ویندوز:** در PowerShell یا Command Prompt دستور `ipconfig` را بزنید و آدرس **IPv4 Address**
-  کارت شبکهٔ فعال (Wi-Fi یا Ethernet) را یادداشت کنید، مثلاً `192.168.1.50`.
-- **macOS / Linux:** دستور `ip addr` یا `ifconfig` را اجرا کنید.
-
-آدرس اتصال کلاینت به این شکل است:
+بستهٔ ویندوز (artifact با نام `windows-release`) شامل این‌هاست:
 
 ```
-ws://192.168.1.50:8080
+Release/
+  local_chat.exe          اپ
+  server/
+    index.js              سرور
+    package.json
+    node_modules/         وابستگی‌ها (ws)
+    node.exe              Node.js پرتابل؛ نیاز به نصب Node.js نیست
+  ...                     DLL و فایل‌های Flutter
 ```
 
-## ۳. باز کردن پورت در فایروال ویندوز
+منطق اجرا:
 
-اگر کلاینت‌ها نمی‌توانند وصل شوند، فایروال ویندوز احتمالاً ورودی روی پورت را بسته است.
+1. اپ بررسی می‌کند پورت `8080` روی `127.0.0.1` باز است یا نه. اگر باز باشد، سرور از قبل در حال اجراست.
+2. اگر باز نباشد و آدرس هاست به همین دستگاه اشاره کند، `server/node.exe index.js` را در پوشهٔ `server` اجرا می‌کند؛ بدون پنجرهٔ CMD.
+3. تا ۱۰ ثانیه منتظر باز شدن پورت می‌ماند و بعد وصل می‌شود.
+4. اگر `node.exe` همراه نباشد، از `node` سیستم استفاده می‌کند و در صورت نبود آن، پیام خطای واضح می‌دهد.
 
-1. Windows Defender Firewall → **Advanced settings** → **Inbound Rules** → **New Rule…**
-2. نوع قانون: **Port** → TCP → پورت `8080` (یا پورتی که انتخاب کرده‌اید)
-3. اجازهٔ اتصال (**Allow the connection**) را انتخاب کنید و نام قانون را مثلاً `Local Chat` بگذارید.
+آدرس‌ها:
 
-همچنین مطمئن شوید شبکهٔ فعلی به‌عنوان **Private** تنظیم شده باشد؛ در شبکهٔ Public معمولاً
-دستگاه‌های دیگر دیده نمی‌شوند.
+| کاربرد | آدرس |
+|--------|------|
+| خود همین دستگاه | `ws://127.0.0.1:8080` |
+| سایر دستگاه‌های شبکه | `ws://<LAN-IP>:8080` (در صفحهٔ اتصال نمایش داده می‌شود و قابل کپی است) |
 
-## ۴. ساخت و اجرای اپ Flutter
+سرور بعد از بستن اپ هم تا ری‌استارت یا بستن `node.exe` از Task Manager در حال اجرا می‌ماند.
 
-### پیش‌نیازها
+## ۳. پیدا کردن IP و فایروال ویندوز
 
-- [Flutter SDK](https://docs.flutter.dev/get-started/install) (کانال stable)
-- برای اندروید: Android Studio یا Android SDK و JDK 17
-- برای ویندوز: Visual Studio 2022 با workload «Desktop development with C++»
+- IP: در PowerShell دستور `ipconfig` را بزنید و **IPv4 Address** کارت شبکهٔ فعال (Wi-Fi یا Ethernet) را ببینید، مثلاً `192.168.1.50`. اپ همین آدرس را هم در صفحهٔ اتصال نشان می‌دهد.
+- فایروال: Windows Defender Firewall → **Advanced settings** → **Inbound Rules** → **New Rule…** → **Port** → TCP → `8080` → **Allow the connection**.
+- شبکه را **Private** انتخاب کنید؛ در شبکهٔ Public دستگاه‌های دیگر معمولاً دیده نمی‌شوند.
+- اگر دستگاه‌ها هنوز وصل نمی‌شوند، هر دو دستگاه باید در یک Wi-Fi/LAN باشند و «AP isolation» روی روتر خاموش باشد.
 
-### آماده‌سازی
+## ۴. اندروید
 
-پوشه‌های `android/` و `windows/` توسط ابزار Flutter ساخته می‌شوند (و کد اپ به آن‌ها تزریق می‌شود).
-این کار را یک‌بار انجام دهید:
+اندروید سرور اجرا نمی‌کند. آدرس `ws://<IP-کامپیوتر-هاست>:8080` را وارد کنید.
+`AndroidManifest.xml` مجوز `INTERNET` و `usesCleartextTraffic="true"` را دارد تا `ws://` به IP محلی مجاز باشد.
+
+## ۵. ساخت اپ (توسعه‌دهنده)
+
+پیش‌نیاز: Flutter stable. برای اندروید JDK 17 و Android SDK، برای ویندوز Visual Studio 2022 با «Desktop development with C++».
 
 ```bash
 cd app
 flutter pub get
-bash scripts/generate_platforms.sh          # هر دو پلتفرم
-# یا فقط: bash scripts/generate_platforms.sh android
-```
-
-این اسکریپت در `AndroidManifest.xml` موارد زیر را اضافه می‌کند:
-- مجوز `INTERNET` (لازم برای نسخهٔ Release)
-- `android:usesCleartextTraffic="true"` تا اتصال `ws://` به IP محلی مجاز باشد.
-
-### اجرای در حالت توسعه
-
-```bash
-flutter run -d windows     # ویندوز
-flutter run -d <device>    # اندروید (گوشی یا امولاتور)
-```
-
-### ساخت نسخهٔ Release
-
-```bash
-# اندروید: فایل APK در app/build/app/outputs/flutter-apk/app-release.apk
+bash scripts/generate_platforms.sh          # android/ و windows/ را از قالب رسمی می‌سازد
+flutter analyze
+flutter run -d windows                       # یا -d <device> برای اندروید
 flutter build apk --release
-
-# ویندوز: پوشهٔ app/build/windows/x64/runner/Release
 flutter build windows --release
 ```
 
-> نکته: APK ساخته‌شده با کلید debug امضا می‌شود. برای انتشار واقعی، signing config اختصاصی تعریف کنید.
+> امضای APK با کلید debug است. برای انتشار، signing config اختصاصی تعریف کنید.
 
-### اتصال از اپ
+## ۶. اجرای اول و تنظیمات
 
-1. اپ را باز کنید و آدرس هاست (مثلاً `ws://192.168.1.50:8080`) و نام نمایشی را وارد کنید.
-2. دکمهٔ **اتصال** را بزنید. در صورت خطا، آدرس را اصلاح کرده و دوباره تلاش کنید.
-3. در صفحهٔ روم‌ها می‌توانید روم جدید بسازید یا روی یک روم کلیک کنید.
-4. با دکمهٔ بازگشت از روم خارج شوید؛ روم خالی شده با آخرین خروج حذف می‌شود.
+**اجرای اول:** فرم راه‌اندازی باز می‌شود. آدرس هاست (پیش‌فرض ویندوز `ws://127.0.0.1:8080`، اندروید `ws://192.168.1.104:8080`)، نام نمایشی، تم و زبان را انتخاب کنید و **اتصال و ذخیره** را بزنید. آدرس و نام فقط بعد از اتصال موفق ذخیره می‌شوند.
 
-## ۵. GitHub Actions
+**اجراهای بعدی:** اپ بدون پرسیدن دوباره، با تنظیمات ذخیره‌شده وصل می‌شود. اگر اتصال نشد، پیام خطا همراه دکمه‌های **تلاش مجدد** و **ویرایش تنظیمات** نمایش داده می‌شود.
 
-با هر push به شاخهٔ `main` فایل `.github/workflows/build.yml` اجرا می‌شود:
+**صفحهٔ تنظیمات** (از صفحهٔ روم‌ها با آیکون چرخ‌دنده): آدرس هاست، نام نمایشی، تم و زبان. تغییر تم و زبان فوری اعمال و ذخیره می‌شود. تغییر آدرس یا نام، اتصال مجدد می‌سازد.
 
-| Job | سیستم‌عامل | خروجی (Artifact) |
-|-----|-----------|------------------|
-| `android` | ubuntu-latest | `android-apk` (فایل `app-release.apk`) |
-| `windows` | windows-latest | `windows-release` (پوشهٔ Release) |
+## ۷. تم‌ها و زبان
 
-هر دو job از `subosito/flutter-action@v2` با کانال `stable` استفاده می‌کنند.
+- **تم هکری:** پس‌زمینهٔ سیاه-سبز، لهجهٔ سبز نئونی با سایهٔ درخشان، فونت JetBrains Mono، شبکهٔ متحرک و خط‌های اسکن.
+- **تم تمیز:** پس‌زمینهٔ روشن، آبی حرفه‌ای، کارت‌ها و سایه‌های ملایم.
+- **زبان:** فارسی (RTL) و انگلیسی (LTR). انتخاب زبان با فرمت ساعت و جهت متن اعمال می‌شود.
 
-## پروتکل WebSocket
+## ۸. رمزنگاری سرتاسری (E2EE)
 
-همهٔ پیام‌ها JSON هستند.
+| بخش | روش |
+|-----|------|
+| کلید دستگاه | X25519. کلید خصوصی فقط در **حافظهٔ امن** (flutter_secure_storage) است و هرگز ارسال یا لاگ نمی‌شود. |
+| کلید روم | ۳۲ بایت تصادفی AES-256-GCM که نفر اول روم می‌سازد. |
+| انتقال کلید روم | عضو قدیمی‌تر کلید را با ECDH (X25519) + HKDF-SHA256 و AES-256-GCM برای عضو جدید wrap می‌کند. سرور پیام را فقط به `toId` می‌رساند. |
+| پیام‌ها | AES-256-GCM با IV تصادفی ۱۲ بایتی. AAD شامل `roomId`، `senderId` و `timestamp` است. |
+| سرور | فقط پاکت رمزشده (`iv`، `ciphertext`، `mac`) را نگه می‌دارد و پخش می‌کند. Plaintext پذیرفته نمی‌شود. |
+
+جریان ورود عضو جدید:
+
+1. عضو جدید `join_room` را همراه کلید عمومی خود می‌فرستد.
+2. سرور لیست اعضا (با کلید عمومی) را به او می‌دهد و به بقیه `member_joined` می‌فرستد.
+3. عضو قدیمی‌تر کلید روم را برای او wrap می‌کند و `wrapped_key` می‌فرستد.
+4. عضو جدید کلید را باز می‌کند؛ پیام‌های قبلی رمزگشایی می‌شوند. تا آن زمان با «در انتظار کلید...» نشان داده می‌شوند.
+
+**محدودیت‌ها (صادقانه):**
+
+- کلیدهای عمومی از طریق سرور توزیع می‌شوند و **هنوز اعتبارسنجی خارج از باند** (مثل مقایسهٔ کد امنیتی بین دو دستگاه) ندارند. سرور مخرب می‌تواند کلید عمومی را عوض کند. برای شبکهٔ خانگی/دفتری قابل قبول است؛ برای امنیت بالاتر باید کد اثر انگشت اضافه شود.
+- نام کاربر، زمان و اندازهٔ پیام به‌صورت متن ساده دیده می‌شوند؛ فقط محتوای پیام رمزنگاری می‌شود.
+- اگر تنها عضو دارای کلید خارج شود، عضو بعدی کلید جدیدی نمی‌گیرد؛ در آن حالت باید از روم خارج و دوباره وارد شد.
+
+## ۹. CI (GitHub Actions)
+
+با push روی `main`:
+
+| Job | کار | Artifact |
+|-----|-----|----------|
+| `server-test` | `npm ci` و `npm test` برای سرور | — |
+| `android` | `flutter analyze`، ساخت APK | `android-apk` |
+| `windows` | ساخت ویندوز، کپی `server` با `node_modules`، `node.exe` پرتابل و تست دود آن | `windows-release` |
+
+`android` و `windows` فقط بعد از موفقیت `server-test` اجرا می‌شوند.
+
+## ۱۰. پروتکل WebSocket (JSON)
 
 **کلاینت → سرور**
 
 | type | فیلدها | توضیح |
 |------|--------|-------|
-| `join` | `name` | ورود اولیه؛ سرور `welcome` می‌فرستد |
-| `list_rooms` | — | درخواست لیست روم‌ها |
-| `create_room` | `name` | ساخت روم (پاسخ: `room_created`) |
-| `join_room` | `roomId` | ورود به روم (پاسخ: `room_joined` با تاریخچه) |
-| `leave_room` | `roomId` | خروج از روم |
-| `message` | `roomId`, `text` | ارسال پیام |
+| `join` | `name`, `publicKey` | ورود؛ `publicKey` کلید X25519 به‌صورت base64 (۳۲ بایت) |
+| `list_rooms` | — | لیست روم‌ها |
+| `create_room` | `name` | ساخت روم؛ پاسخ `room_created` |
+| `join_room` | `roomId`, `publicKey` | ورود به روم؛ پاسخ `room_joined` |
+| `leave_room` | `roomId` | خروج |
+| `message` | `roomId`, `id`, `iv`, `ciphertext`, `mac`, `timestamp` | پیام رمزشده |
+| `wrapped_key` | `roomId`, `toId`, `iv`, `ciphertext`, `mac` | کلید روم wrap‌شده برای `toId` |
 
 **سرور → کلاینت**
 
@@ -156,10 +175,27 @@ flutter build windows --release
 | `welcome` | `clientId` |
 | `rooms` | `rooms: [{id, name, memberCount}]` |
 | `room_created` | `room: {id, name}` |
-| `room_joined` | `roomId`, `name`, `history` |
-| `message` | `roomId`, `id`, `senderId`, `senderName`, `text`, `timestamp` |
-| `room_deleted` | `roomId` (وقتی آخرین عضو خارج شود) |
+| `room_joined` | `roomId`, `name`, `keyHolderId`, `members: [{clientId, name, publicKey}]`, `history` |
+| `member_joined` | `roomId`, `member`, `keyHolderId` |
+| `member_left` | `roomId`, `clientId` |
+| `message` | `roomId`, `id`, `senderId`, `senderName`, `timestamp`, `iv`, `ciphertext`, `mac` |
+| `wrapped_key` | `roomId`, `fromId`, `toId`, `iv`, `ciphertext`, `mac` |
+| `room_deleted` | `roomId` (وقتی آخرین عضو خارج شد) |
 | `error` | `message` |
 
-محدودیت‌ها: نام کاربر تا ۳۲ کاراکتر، نام روم تا ۵۰ کاراکتر، متن پیام تا ۱۰۰۰ کاراکتر،
-و حداکثر ۱۰۰ پیام آخر برای هر روم در حافظه.
+محدودیت‌ها: نام کاربر ۳۲ کاراکتر، نام روم ۵۰ کاراکتر، ciphertext حداکثر ۴۰۹۶ کاراکتر base64، و ۱۰۰ پیام آخر هر روم در حافظه.
+
+---
+
+# English summary
+
+**Local Chat** is a Flutter app (Windows and Android) that talks to a WebSocket host on the LAN. Messages are end-to-end encrypted: the server stores and relays only ciphertext, kept in RAM with a cap of 100 messages per room. Rooms are deleted when the last member leaves.
+
+- **Server** (`server/`): Node.js + `ws`. Run `npm install && npm start`, `npm test` runs the protocol tests.
+- **Windows build**: the release folder contains `server/` with `node_modules` and a portable `node.exe`. The app starts the bundled server (hidden) when port 8080 is closed and it points to this machine. It shows the LAN address to share.
+- **Android**: connects only; it never runs a host.
+- **First run**: enter host, name, theme and language. They are saved after a successful connection. Later launches connect automatically; errors offer retry and edit.
+- **Themes**: "hacker" (neon green, monospace, animated grid) and "clean" (light, blue). **Languages**: Persian (RTL) and English (LTR).
+- **Crypto**: X25519 keys per device (private key in secure storage). The room key is a random AES-256-GCM key created by the first member and wrapped for each new member with X25519 + HKDF-SHA256 + AES-GCM. Messages are AES-256-GCM with AAD = roomId, senderId, timestamp.
+- **Limits**: public keys are relayed by the server without out-of-band verification (no safety codes yet), and usernames and timestamps are visible to the server.
+- **CI**: server tests, Android APK, and the Windows bundle with a smoke test of the bundled Node.js.

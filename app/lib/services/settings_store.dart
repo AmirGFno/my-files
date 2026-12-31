@@ -1,0 +1,65 @@
+import 'dart:io';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Values saved on this device. Messages and rooms are never saved.
+class SavedPrefs {
+  const SavedPrefs({
+    required this.host,
+    required this.name,
+    required this.theme,
+    required this.language,
+  });
+
+  /// Null until the first successful connection (first run).
+  final String? host;
+  final String? name;
+
+  /// 'hacker' or 'clean'.
+  final String theme;
+
+  /// 'fa' or 'en'.
+  final String language;
+}
+
+/// Reads and writes non-secret preferences (shared_preferences).
+/// The E2EE private key lives in secure storage instead; see CryptoService.
+class SettingsStore {
+  static const _hostKey = 'serverAddress';
+  static const _nameKey = 'displayName';
+  static const _themeKey = 'theme';
+  static const _langKey = 'language';
+
+  // Keys used by the first version of the app, read as a fallback.
+  static const _legacyHostKey = 'host';
+  static const _legacyNameKey = 'display_name';
+
+  /// Default host shown on first run: loopback on Windows, a sample LAN address elsewhere.
+  static String defaultHost() => Platform.isWindows ? 'ws://127.0.0.1:8080' : 'ws://192.168.1.104:8080';
+
+  Future<SavedPrefs> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    return SavedPrefs(
+      host: prefs.getString(_hostKey) ?? prefs.getString(_legacyHostKey),
+      name: prefs.getString(_nameKey) ?? prefs.getString(_legacyNameKey),
+      theme: prefs.getString(_themeKey) ?? 'clean',
+      language: prefs.getString(_langKey) ?? 'fa',
+    );
+  }
+
+  Future<void> saveConnection(String host, String name) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_hostKey, host);
+    await prefs.setString(_nameKey, name);
+  }
+
+  Future<void> saveTheme(String theme) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_themeKey, theme);
+  }
+
+  Future<void> saveLanguage(String language) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_langKey, language);
+  }
+}

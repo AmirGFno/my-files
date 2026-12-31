@@ -1,6 +1,10 @@
 // Local chat host: a lightweight WebSocket server that keeps rooms and
-// messages ONLY in memory. Nothing is written to disk; restarting the
-// process wipes all state.
+// messages ONLY in memory. Nothing is written to disk.
+//
+// End-to-end encryption: the server never sees plaintext. Clients exchange
+// public keys through this server, wrap room keys for each other (`toId`
+// routing) and send encrypted message envelopes. The server only stores and
+// relays those envelopes. It never logs message or key material.
 
 const { randomUUID } = require('crypto');
 const { WebSocketServer } = require('ws');
@@ -8,7 +12,24 @@ const { WebSocketServer } = require('ws');
 const MAX_MESSAGES_PER_ROOM = 100;
 const MAX_NAME_LENGTH = 32;
 const MAX_ROOM_NAME_LENGTH = 50;
-const MAX_MESSAGE_LENGTH = 1000;
+const MAX_CIPHERTEXT_LENGTH = 4096; // base64 characters
+const MAX_WRAPPED_KEY_LENGTH = 256; // base64 characters
+const X25519_KEY_BYTES = 32;
+const AES_GCM_IV_BYTES = 12;
+const AES_GCM_MAC_BYTES = 16;
+
+const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/** True when `value` is a base64 string that decodes to exactly `bytes` bytes. */
+function isBase64OfLength(value, bytes) {
+  if (typeof value !== 'string' || value.length === 0 || !BASE64_RE.test(value)) return false;
+  return Buffer.from(value, 'base64').length === bytes;
+}
+
+/** True when `value` is a base64 string no longer than `maxChars`. */
+function isBase64Bounded(value, maxChars) {
+  return typeof value === 'string' && value.length > 0 && value.length <= maxChars && BASE64_RE.test(value);
+}
 
 /**
  * Creates (but does not start listening on) a chat server.
@@ -16,9 +37,9 @@ const MAX_MESSAGE_LENGTH = 1000;
  * @returns {WebSocketServer}
  */
 function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
-  // clientId -> { ws, name, roomId }
+  // clientId -> { ws, name, publicKey, roomId }
   const clients = new Map();
-  // roomId -> { id, name, createdAt, members: Set<clientId>, messages: [] }
+  // roomId -> { id, name, createdAt, members: Map<clientId, {clientId,name,publicKey}>, messages: [] }
   const rooms = new Map();
 
   const wss = new WebSocketServer({ port, host });
@@ -39,14 +60,15 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
     }
   }
 
-  function broadcastToRoom(room, payload) {
-    for (const clientId of room.members) {
+  function broadcastToRoom(room, payload, exceptClientId = null) {
+    for (const clientId of room.members.keys()) {
+      if (clientId === exceptClientId) continue;
       const client = clients.get(clientId);
       if (client) send(client.ws, payload);
     }
   }
 
-  function cleanString(value, maxLength) {
+  function cleanName(value, maxLength) {
     if (typeof value !== 'string') return '';
     return value.trim().slice(0, maxLength);
   }
@@ -55,7 +77,14 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
     return { id: room.id, name: room.name, memberCount: room.members.size };
   }
 
-  /** Removes a client from its current room, deleting the room if it becomes empty. */
+  function memberPublicView(member) {
+    return { clientId: member.clientId, name: member.name, publicKey: member.publicKey };
+  }
+
+  /**
+   * Removes a client from its current room. Remaining members get
+   * member_left. An emptied room is deleted and everyone gets room_deleted.
+   */
   function leaveCurrentRoom(clientId) {
     const client = clients.get(clientId);
     if (!client || !client.roomId) return;
@@ -68,31 +97,49 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
     if (room.members.size === 0) {
       rooms.delete(room.id);
       broadcastAll({ type: 'room_deleted', roomId: room.id });
+    } else {
+      broadcastToRoom(room, { type: 'member_left', roomId: room.id, clientId });
     }
+  }
+
+  /** The longest-standing remaining member: the one holding the room key. */
+  function keyHolderFor(room, exceptClientId) {
+    for (const clientId of room.members.keys()) {
+      if (clientId !== exceptClientId) return clientId;
+    }
+    return null;
+  }
+
+  /** Parses and validates one incoming message, returning a plain object or null. */
+  function parse(raw) {
+    let data;
+    try {
+      data = JSON.parse(raw.toString());
+    } catch {
+      return null;
+    }
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
   }
 
   wss.on('connection', (ws) => {
     const clientId = randomUUID();
-    clients.set(clientId, { ws, name: null, roomId: null });
+    clients.set(clientId, { ws, name: null, publicKey: null, roomId: null });
 
     ws.on('message', (raw) => {
-      let data;
-      try {
-        data = JSON.parse(raw.toString());
-      } catch {
-        return sendError(ws, 'Invalid JSON');
-      }
-      if (!data || typeof data !== 'object') {
-        return sendError(ws, 'Invalid message');
-      }
+      const data = parse(raw);
+      if (!data) return sendError(ws, 'Invalid message');
 
       const client = clients.get(clientId);
 
-      // Only "join" is allowed before the client has a display name.
+      // Only "join" is allowed before the client has a name and public key.
       if (data.type === 'join') {
-        const name = cleanString(data.name, MAX_NAME_LENGTH);
+        const name = cleanName(data.name, MAX_NAME_LENGTH);
         if (!name) return sendError(ws, 'Name is required');
+        if (!isBase64OfLength(data.publicKey, X25519_KEY_BYTES)) {
+          return sendError(ws, 'Invalid public key');
+        }
         client.name = name;
+        client.publicKey = data.publicKey;
         return send(ws, { type: 'welcome', clientId });
       }
 
@@ -107,13 +154,13 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
         }
 
         case 'create_room': {
-          const name = cleanString(data.name, MAX_ROOM_NAME_LENGTH);
+          const name = cleanName(data.name, MAX_ROOM_NAME_LENGTH);
           if (!name) return sendError(ws, 'Room name is required');
           const room = {
             id: randomUUID(),
             name,
             createdAt: Date.now(),
-            members: new Set(),
+            members: new Map(),
             messages: [],
           };
           rooms.set(room.id, room);
@@ -123,17 +170,29 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
         case 'join_room': {
           const room = rooms.get(data.roomId);
           if (!room) return sendError(ws, 'Room not found');
-          if (client.roomId !== room.id) {
-            leaveCurrentRoom(clientId);
-            room.members.add(clientId);
-            client.roomId = room.id;
+
+          if (client.roomId === room.id) {
+            return sendError(ws, 'Already in this room');
           }
-          return send(ws, {
-            type: 'room_joined',
-            roomId: room.id,
-            name: room.name,
-            history: room.messages,
-          });
+
+          if (!isBase64OfLength(data.publicKey, X25519_KEY_BYTES)) {
+            return sendError(ws, 'Invalid public key');
+          }
+          // Joining a room leaves the previous one.
+          leaveCurrentRoom(clientId);
+
+          const keyHolderId = keyHolderFor(room, clientId);
+          const member = { clientId, name: client.name, publicKey: data.publicKey };
+          room.members.set(clientId, member);
+          client.roomId = room.id;
+
+          send(ws, roomJoinedPayload(room, keyHolderId));
+          broadcastToRoom(
+            room,
+            { type: 'member_joined', roomId: room.id, member: memberPublicView(member), keyHolderId },
+            clientId,
+          );
+          return;
         }
 
         case 'leave_room': {
@@ -148,27 +207,69 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
           if (client.roomId !== data.roomId) {
             return sendError(ws, 'You are not in this room');
           }
-          const text = cleanString(data.text, MAX_MESSAGE_LENGTH);
-          if (!text) return sendError(ws, 'Message is empty');
+          // Plaintext is never accepted.
+          if (Object.prototype.hasOwnProperty.call(data, 'text')) {
+            return sendError(ws, 'Plaintext messages are not accepted');
+          }
+          if (typeof data.id !== 'string' || data.id.length === 0 || data.id.length > 64) {
+            return sendError(ws, 'Invalid message id');
+          }
+          if (!Number.isSafeInteger(data.timestamp) || data.timestamp <= 0) {
+            return sendError(ws, 'Invalid timestamp');
+          }
+          if (!isBase64OfLength(data.iv, AES_GCM_IV_BYTES)
+            || !isBase64OfLength(data.mac, AES_GCM_MAC_BYTES)
+            || !isBase64Bounded(data.ciphertext, MAX_CIPHERTEXT_LENGTH)) {
+            return sendError(ws, 'Invalid encrypted message');
+          }
           const room = rooms.get(client.roomId);
           if (!room) return sendError(ws, 'Room not found');
 
           const message = {
-            id: randomUUID(),
+            id: data.id,
+            roomId: room.id,
             senderId: clientId,
             senderName: client.name,
-            text,
-            timestamp: Date.now(),
+            timestamp: data.timestamp,
+            iv: data.iv,
+            ciphertext: data.ciphertext,
+            mac: data.mac,
           };
           room.messages.push(message);
           if (room.messages.length > MAX_MESSAGES_PER_ROOM) {
             room.messages.splice(0, room.messages.length - MAX_MESSAGES_PER_ROOM);
           }
-          return broadcastToRoom(room, { type: 'message', roomId: room.id, ...message });
+          return broadcastToRoom(room, { type: 'message', ...message });
+        }
+
+        case 'wrapped_key': {
+          // A room key wrapped for one member. Route it only to that member.
+          const room = rooms.get(client.roomId);
+          if (!room || client.roomId !== data.roomId) {
+            return sendError(ws, 'You are not in this room');
+          }
+          if (typeof data.toId !== 'string' || !room.members.has(data.toId) || data.toId === clientId) {
+            return sendError(ws, 'Target is not a member of this room');
+          }
+          if (!isBase64OfLength(data.iv, AES_GCM_IV_BYTES)
+            || !isBase64OfLength(data.mac, AES_GCM_MAC_BYTES)
+            || !isBase64Bounded(data.ciphertext, MAX_WRAPPED_KEY_LENGTH)) {
+            return sendError(ws, 'Invalid wrapped key');
+          }
+          const target = clients.get(data.toId);
+          return send(target.ws, {
+            type: 'wrapped_key',
+            roomId: room.id,
+            fromId: clientId,
+            toId: data.toId,
+            iv: data.iv,
+            ciphertext: data.ciphertext,
+            mac: data.mac,
+          });
         }
 
         default:
-          return sendError(ws, `Unknown message type: ${data.type}`);
+          return sendError(ws, 'Unknown message type');
       }
     });
 
@@ -181,6 +282,18 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
       // Errors are followed by 'close'; cleanup happens there.
     });
   });
+
+  function roomJoinedPayload(room, keyHolderId) {
+    return {
+      type: 'room_joined',
+      roomId: room.id,
+      name: room.name,
+      // Null when the joiner is alone and must create the room key itself.
+      keyHolderId,
+      members: [...room.members.values()].map(memberPublicView),
+      history: room.messages,
+    };
+  }
 
   return wss;
 }

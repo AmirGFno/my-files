@@ -5,9 +5,34 @@ on:
     branches: [main]
   workflow_dispatch:
 
+env:
+  NODE_VERSION: '22.22.3'
+
 jobs:
+  server-test:
+    name: Server tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run protocol tests
+        run: npm test
+
   android:
     name: Android APK
+    needs: server-test
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -31,6 +56,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Analyze
+        run: flutter analyze
+
       - name: Build release APK
         run: flutter build apk --release
 
@@ -42,6 +70,7 @@ jobs:
 
   windows:
     name: Windows release
+    needs: server-test
     runs-on: windows-latest
     defaults:
       run:
@@ -63,6 +92,33 @@ jobs:
 
       - name: Build release (Windows)
         run: flutter build windows --release
+
+      - name: Bundle chat server
+        shell: bash
+        run: |
+          set -euo pipefail
+          RELEASE=build/windows/x64/runner/Release
+
+          # Production dependencies only (no test code, no dev tooling).
+          (cd ../server && npm ci --omit=dev)
+          rm -rf "$RELEASE/server"
+          mkdir -p "$RELEASE/server"
+          cp ../server/index.js ../server/package.json "$RELEASE/server/"
+          cp -R ../server/node_modules "$RELEASE/server/"
+
+      - name: Bundle portable Node.js runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = $env:NODE_VERSION
+          $zip = Join-Path $env:RUNNER_TEMP 'node.zip'
+          $tmp = Join-Path $env:RUNNER_TEMP 'node-extract'
+          Invoke-WebRequest -Uri "https://nodejs.org/dist/v$v/node-v$v-win-x64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $tmp -Force
+          $dest = Join-Path (Get-Location) 'build/windows/x64/runner/Release/server'
+          Copy-Item -Path (Join-Path $tmp "node-v$v-win-x64/node.exe") -Destination $dest -Force
+          # Smoke test: the bundled runtime must start without a system Node.js.
+          & (Join-Path $dest 'node.exe') --version
 
       - name: Upload Windows release
         uses: actions/upload-artifact@v4

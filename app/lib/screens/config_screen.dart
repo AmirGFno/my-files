@@ -1,0 +1,159 @@
+import 'package:flutter/material.dart';
+
+import '../app/app_controller.dart';
+import '../i18n/strings.dart';
+import '../services/settings_store.dart';
+import '../widgets/app_background.dart';
+
+/// Server address, name, theme and language.
+///
+/// [isSetup] is true on first run (shown by the root gate). Saving connects
+/// and stores the values on success. Otherwise it is pushed from the rooms or
+/// connecting screen.
+class ConfigScreen extends StatefulWidget {
+  const ConfigScreen({super.key, required this.isSetup});
+
+  final bool isSetup;
+
+  @override
+  State<ConfigScreen> createState() => _ConfigScreenState();
+}
+
+class _ConfigScreenState extends State<ConfigScreen> {
+  final TextEditingController _host = TextEditingController();
+  final TextEditingController _name = TextEditingController();
+  bool _initialised = false;
+  String? _message;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialised) return;
+    _initialised = true;
+    final app = AppScope.of(context);
+    _host.text = app.host ?? SettingsStore.defaultHost();
+    _name.text = app.name ?? '';
+  }
+
+  @override
+  void dispose() {
+    _host.dispose();
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final app = AppScope.of(context);
+    final error = await app.submitConfig(
+      host: _host.text,
+      name: _name.text,
+      theme: app.theme,
+      language: app.language,
+    );
+    if (!mounted) return;
+    if (error == null && !widget.isSetup) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() => _message = error);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final p = app.palette;
+    final busy = app.phase == Phase.connecting;
+    final shownError = _message ?? (app.phase == Phase.failed ? app.error : null);
+
+    return Scaffold(
+      appBar: AppBar(title: Text(S.t(widget.isSetup ? 'setupTitle' : 'settingsTitle'))),
+      body: AppBackground(
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: Panel(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (widget.isSetup) ...[
+                        Text(S.t('setupIntro'), style: TextStyle(color: p.textMuted)),
+                        const SizedBox(height: 20),
+                      ],
+                      TextField(
+                        controller: _host,
+                        enabled: !busy,
+                        keyboardType: TextInputType.url,
+                        textDirection: TextDirection.ltr,
+                        decoration: InputDecoration(
+                          labelText: S.t('hostLabel'),
+                          hintText: 'ws://192.168.1.50:8080',
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _name,
+                        enabled: !busy,
+                        decoration: InputDecoration(labelText: S.t('nameLabel')),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(S.t('themeLabel'), style: TextStyle(color: p.textMuted)),
+                      const SizedBox(height: 6),
+                      SegmentedButton<String>(
+                        segments: [
+                          ButtonSegment(value: 'hacker', label: Text(S.t('themeHacker')), icon: const Icon(Icons.terminal)),
+                          ButtonSegment(value: 'clean', label: Text(S.t('themeClean')), icon: const Icon(Icons.wb_sunny_outlined)),
+                        ],
+                        selected: {app.theme},
+                        onSelectionChanged: (selection) {
+                          app.setTheme(selection.first);
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      Text(S.t('languageLabel'), style: TextStyle(color: p.textMuted)),
+                      const SizedBox(height: 6),
+                      SegmentedButton<String>(
+                        segments: [
+                          ButtonSegment(value: 'fa', label: Text(S.t('langFa'))),
+                          ButtonSegment(value: 'en', label: Text(S.t('langEn'))),
+                        ],
+                        selected: {app.language},
+                        onSelectionChanged: (selection) {
+                          app.setLanguage(selection.first);
+                        },
+                      ),
+                      const SizedBox(height: 24),
+                      FilledButton(
+                        onPressed: busy ? null : _submit,
+                        child: busy
+                            ? Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Flexible(child: Text(app.progress ?? S.t('connecting'))),
+                                ],
+                              )
+                            : Text(S.t(widget.isSetup ? 'connectAndSave' : 'saveAndReconnect')),
+                      ),
+                      if (shownError != null && !busy) ...[
+                        const SizedBox(height: 14),
+                        Text(shownError, textAlign: TextAlign.center, style: TextStyle(color: p.danger)),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
