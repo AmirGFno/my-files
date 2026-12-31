@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -123,7 +122,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _pickFile() async {
     if (_busy || !_room.canSend) return;
-    final result = await FilePicker.pickFiles(type: FileType.any);
+    final result = await FilePicker.platform.pickFiles(withData: true, type: FileType.any);
     if (result == null || result.files.isEmpty || !mounted) return;
     final picked = result.files.single;
     // Check the size before reading the file into memory.
@@ -133,7 +132,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     final Uint8List? bytes;
     try {
-      bytes = picked.bytes ?? (picked.path == null ? null : await File(picked.path!).readAsBytes());
+      bytes = picked.bytes;
     } catch (_) {
       bytes = null;
     }
@@ -320,7 +319,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _saveFile(FileRef file) async {
     try {
-      final saved = await FilePicker.saveFile(
+      final saved = await FilePicker.platform.saveFile(
         dialogTitle: S.t('saveFile'),
         fileName: file.name,
         bytes: file.bytes,
