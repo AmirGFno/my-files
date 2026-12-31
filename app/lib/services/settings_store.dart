@@ -15,7 +15,7 @@ class SavedPrefs {
   final String? host;
   final String? name;
 
-  /// 'hacker' or 'clean'.
+  /// 'hacker', 'clean', 'bluepink' or 'mono'.
   final String theme;
 
   /// 'fa' or 'en'.
@@ -28,6 +28,13 @@ class SettingsStore {
   static const _hostKey = 'serverAddress';
   static const _nameKey = 'displayName';
   static const _themeKey = 'theme';
+
+  /// Older builds saved the purple theme as 'purple'; it is now 'bluepink'.
+  static String _migrateTheme(String? saved) {
+    const known = {'hacker', 'clean', 'bluepink', 'mono'};
+    if (saved == 'purple') return 'bluepink';
+    return saved != null && known.contains(saved) ? saved : 'clean';
+  }
   static const _langKey = 'language';
   static const _fontKey = 'fontChoice';
   static String _bgKey(String theme) => 'chatBackground.$theme';
@@ -44,7 +51,7 @@ class SettingsStore {
     return SavedPrefs(
       host: prefs.getString(_hostKey) ?? prefs.getString(_legacyHostKey),
       name: prefs.getString(_nameKey) ?? prefs.getString(_legacyNameKey),
-      theme: prefs.getString(_themeKey) ?? 'clean',
+      theme: _migrateTheme(prefs.getString(_themeKey)),
       language: prefs.getString(_langKey) ?? 'fa',
     );
   }

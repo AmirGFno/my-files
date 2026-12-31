@@ -7,16 +7,20 @@ import '../theme/palette.dart';
 /// Background ids per theme. Labels are in i18n as `bg_<id>`.
 const List<String> kHackerBackgrounds = ['matrix', 'scanline', 'circuit', 'particles', 'plain'];
 const List<String> kCleanBackgrounds = ['dots', 'grid', 'gradient', 'shapes', 'paper', 'plain'];
-/// The purple theme uses the soft styles, with a gradient by default.
-const List<String> kPurpleBackgrounds = ['gradient', 'shapes', 'dots', 'grid', 'paper', 'plain'];
+/// Blue & pink uses the soft styles, with a gradient by default.
+const List<String> kBluePinkBackgrounds = ['gradient', 'shapes', 'dots', 'grid', 'paper', 'plain'];
+/// Black and white: only line and dot patterns, no colour.
+const List<String> kMonoBackgrounds = ['grid', 'dots', 'plain'];
 
 /// Background choices for a theme.
 List<String> backgroundsFor(String theme) {
   switch (theme) {
     case 'hacker':
       return kHackerBackgrounds;
-    case 'purple':
-      return kPurpleBackgrounds;
+    case 'bluepink':
+      return kBluePinkBackgrounds;
+    case 'mono':
+      return kMonoBackgrounds;
     default:
       return kCleanBackgrounds;
   }

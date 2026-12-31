@@ -53,7 +53,7 @@ class AppController extends ChangeNotifier {
   String? host;
   String? name;
 
-  /// One of 'hacker', 'clean', 'purple'.
+  /// One of 'hacker', 'clean', 'bluepink', 'mono'.
   String theme = 'clean';
   String language = 'fa';
 
@@ -83,8 +83,10 @@ class AppController extends ChangeNotifier {
     switch (theme) {
       case 'hacker':
         return 'matrix';
-      case 'purple':
+      case 'bluepink':
         return 'gradient';
+      case 'mono':
+        return 'grid';
       default:
         return 'dots';
     }
@@ -96,7 +98,7 @@ class AppController extends ChangeNotifier {
     language = saved.language;
     S.setLanguage(language);
     font = await _store.loadFont();
-    for (final t in const ['hacker', 'clean', 'purple']) {
+    for (final t in const ['hacker', 'clean', 'bluepink', 'mono']) {
       final bg = await _store.loadChatBackground(t);
       if (bg != null) chatBackgrounds[t] = bg;
     }

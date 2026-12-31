@@ -37,7 +37,8 @@ class S {
     'languageLabel': {'fa': 'زبان', 'en': 'Language'},
     'themeHacker': {'fa': 'هکری', 'en': 'Hacker'},
     'themeClean': {'fa': 'تمیز', 'en': 'Clean'},
-    'themePurple': {'fa': 'بنفش و آبی آسمانی', 'en': 'Purple & sky blue'},
+    'themeBluePink': {'fa': 'آبی و صورتی', 'en': 'Blue & Pink'},
+    'themeMono': {'fa': 'سیاه و سفید', 'en': 'Black & white'},
     'confirmSendFileTitle': {'fa': 'ارسال فایل', 'en': 'Send file'},
     'confirmSendFileBody': {
       'fa': '«{name}» ({size}) رمزنگاری سرتاسری و ارسال می‌شود. ادامه می‌دهید؟',
