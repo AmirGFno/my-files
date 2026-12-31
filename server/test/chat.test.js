@@ -599,3 +599,101 @@ test('history frames are routed only to the named member and reject oversized ch
 
   [a, b, c].forEach((x) => x.ws.close());
 });
+
+test('a deleted room is announced on connect and list_rooms, and cannot be restored', async () => {
+  const owner = await joinAs('Gone');
+  const { roomId, ownerToken } = await createOwnedRoom(owner);
+  send(owner.ws, { type: 'delete_room', roomId, ownerToken });
+  await next(owner.ws, 'room_deleted');
+
+  // A client that was offline still learns about the deletion when it connects.
+  const late = await connect();
+  send(late, { type: 'join', name: 'Late', publicKey: publicKey() });
+  const welcome = await next(late, 'welcome');
+  assert.ok(welcome.deletedRoomIds.includes(roomId));
+
+  send(late, { type: 'list_rooms' });
+  const list = await next(late, 'rooms');
+  assert.ok(list.deletedRoomIds.includes(roomId));
+  assert.ok(!list.rooms.some((r) => r.id === roomId));
+
+  send(late, { type: 'create_room', name: 'back', restoreRoomId: roomId });
+  assert.match((await next(late, 'error')).message, /was deleted/);
+
+  [owner, late].forEach((x) => (x.close ? x.close() : x.ws.close()));
+});
+
+test('a room can be restored with its old id by a new owner, but only while it is missing', async () => {
+  const first = await joinAs('Founder');
+  const roomId = await createRoom(first, 'restorable');
+  // The room is still live: restoring it is refused.
+  const other = await joinAs('Other');
+  send(other.ws, { type: 'create_room', name: 'dup', restoreRoomId: roomId });
+  assert.match((await next(other.ws, 'error')).message, /already exists/);
+
+  // A never-seen id is accepted and the restorer becomes its owner.
+  const fresh = '6f1c2b9e-1a2b-4c3d-8e4f-0123456789ab';
+  send(other.ws, { type: 'create_room', name: 'restored', restoreRoomId: fresh });
+  const { room, ownerToken } = await next(other.ws, 'room_created');
+  assert.equal(room.id, fresh);
+  assert.equal(room.ownerId, other.clientId);
+  assert.ok(ownerToken);
+
+  send(other.ws, { type: 'create_room', name: 'bad', restoreRoomId: 'not-a-uuid' });
+  assert.match((await next(other.ws, 'error')).message, /Invalid room id/);
+
+  [first, other].forEach((x) => x.ws.close());
+});
+
+test('delete_message: the sender or the owner can remove a message; others cannot', async () => {
+  const owner = await joinAs('Owner2');
+  const { roomId, ownerToken } = await createOwnedRoom(owner);
+  send(owner.ws, { type: 'join_room', roomId, publicKey: owner.publicKey, ownerToken });
+  await next(owner.ws, 'room_joined');
+
+  const guest = await joinAs('Writer');
+  send(guest.ws, { type: 'join_room', roomId, publicKey: guest.publicKey });
+  await next(guest.ws, 'room_joined');
+  await next(owner.ws, 'member_joined');
+
+  const iv = Buffer.alloc(12, 1).toString('base64');
+  const mac = Buffer.alloc(16, 2).toString('base64');
+  for (const id of ['g1', 'g2']) {
+    send(guest.ws, { type: 'message', roomId, id, iv, ciphertext: b64(40), mac, timestamp: Date.now() });
+    await next(guest.ws, 'message', (m) => m.id === id);
+    await next(owner.ws, 'message', (m) => m.id === id);
+  }
+
+  // Another guest cannot delete the writer's message.
+  const bystander = await joinAs('Bystander2');
+  send(bystander.ws, { type: 'join_room', roomId, publicKey: bystander.publicKey });
+  await next(bystander.ws, 'room_joined');
+  send(bystander.ws, { type: 'delete_message', roomId, messageId: 'g1' });
+  assert.match((await next(bystander.ws, 'error')).message, /Only the sender or the room owner/);
+
+  // The sender deletes their own message: everyone in the room sees it go.
+  send(guest.ws, { type: 'delete_message', roomId, messageId: 'g1' });
+  const gone = await next(owner.ws, 'message_deleted');
+  assert.equal(gone.messageId, 'g1');
+  assert.equal(gone.roomId, roomId);
+  await next(bystander.ws, 'message_deleted');
+  assert.equal((await next(guest.ws, 'message_deleted')).messageId, 'g1');
+
+  // The owner deletes someone else's message with the owner token.
+  send(owner.ws, { type: 'delete_message', roomId, messageId: 'g2', ownerToken });
+  assert.equal((await next(guest.ws, 'message_deleted')).messageId, 'g2');
+
+  // Deleting something already gone is an error.
+  send(owner.ws, { type: 'delete_message', roomId, messageId: 'g2', ownerToken });
+  assert.match((await next(owner.ws, 'error')).message, /Message not found/);
+
+  // A newcomer does not get the deleted messages in the history, and the join
+  // carries the tombstones so the client can drop local copies.
+  const late = await joinAs('Newcomer');
+  send(late.ws, { type: 'join_room', roomId, publicKey: late.publicKey });
+  const joined = await next(late.ws, 'room_joined');
+  assert.deepEqual(joined.history.map((m) => m.id), []);
+  assert.deepEqual(joined.deletedMessageIds.sort(), ['g1', 'g2']);
+
+  [owner, guest, bystander, late].forEach((x) => x.ws.close());
+});

@@ -22,6 +22,7 @@ const MAX_ROOM_CIPHERTEXT_CHARS = 64000000;
 const MAX_WS_PAYLOAD_BYTES = 32 * 1024 * 1024;
 // A history chunk is a batch of saved records. The client keeps batches small,
 // except that one large file record may fill a chunk on its own.
+const ROOM_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_HISTORY_CHUNK_CHARS = MAX_CIPHERTEXT_LENGTH + 1024 * 1024;
 const MAX_WRAPPED_KEY_LENGTH = 256; // base64 characters
 const X25519_KEY_BYTES = 32;
@@ -60,6 +61,10 @@ function createChatServer({
   // so a public key alone can never manage a room. Rooms live until the
   // owner deletes them or the server restarts; an empty room is kept.
   const rooms = new Map();
+  // Ids of rooms deleted by their owner. Sent to every client on connect and on
+  // list_rooms, so members who were offline learn about the deletion. RAM only.
+  const deletedRoomIds = new Set();
+  const MAX_TOMBSTONES = 5000;
 
   const wss = new WebSocketServer({ port, host, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
@@ -101,6 +106,12 @@ function createChatServer({
   function cleanName(value, maxLength) {
     if (typeof value !== 'string') return '';
     return value.trim().slice(0, maxLength);
+  }
+
+  function addTombstone(set, id) {
+    set.add(id);
+    // Keep the newest tombstones; Sets iterate in insertion order.
+    while (set.size > MAX_TOMBSTONES) set.delete(set.values().next().value);
   }
 
   function roomSummary(room) {
@@ -190,7 +201,12 @@ function createChatServer({
         client.name = name;
         client.publicKey = data.publicKey;
         // protocol lets the app detect an old server still running on the port.
-        return send(ws, { type: 'welcome', clientId, protocol: PROTOCOL_VERSION });
+        return send(ws, {
+          type: 'welcome',
+          clientId,
+          protocol: PROTOCOL_VERSION,
+          deletedRoomIds: [...deletedRoomIds],
+        });
       }
 
       if (!client.name) {
@@ -200,22 +216,35 @@ function createChatServer({
       switch (data.type) {
         case 'list_rooms': {
           const list = [...rooms.values()].map(roomSummary);
-          return send(ws, { type: 'rooms', rooms: list });
+          return send(ws, { type: 'rooms', rooms: list, deletedRoomIds: [...deletedRoomIds] });
         }
 
         case 'create_room': {
           const name = cleanName(data.name, MAX_ROOM_NAME_LENGTH);
           if (!name) return sendError(ws, 'Room name is required');
+          // Restoring a room this device still has locally: same id, new owner.
+          // Refused when the room is live or was deleted by its owner.
+          let roomId = randomUUID();
+          const restoring = data.restoreRoomId !== undefined;
+          if (restoring) {
+            if (typeof data.restoreRoomId !== 'string' || !ROOM_ID_PATTERN.test(data.restoreRoomId)) {
+              return sendError(ws, 'Invalid room id');
+            }
+            if (rooms.has(data.restoreRoomId)) return sendError(ws, 'Room already exists');
+            if (deletedRoomIds.has(data.restoreRoomId)) return sendError(ws, 'Room was deleted');
+            roomId = data.restoreRoomId;
+          }
           // Joining the new room leaves any previous one.
           leaveCurrentRoom(clientId);
           const room = {
-            id: randomUUID(),
+            id: roomId,
             name,
             createdAt: Date.now(),
             ownerToken: randomBytes(24).toString('base64url'),
             ownerId: clientId,
             members: new Map(),
             messages: [],
+            deletedMessageIds: new Set(),
           };
           rooms.set(room.id, room);
           room.members.set(clientId, { clientId, name: client.name, publicKey: client.publicKey });
@@ -282,6 +311,7 @@ function createChatServer({
           room.members.clear();
           room.messages = [];
           rooms.delete(room.id);
+          addTombstone(deletedRoomIds, room.id);
           return broadcastAll({ type: 'room_deleted', roomId: room.id });
         }
 
@@ -370,6 +400,28 @@ function createChatServer({
             total -= room.messages.shift().ciphertext.length;
           }
           return broadcastToRoom(room, { type: 'message', ...message });
+        }
+
+        case 'delete_message': {
+          // The sender may delete their own message. The owner (with the owner
+          // token) may delete anyone's. Removed from the host's history and
+          // remembered as a tombstone, so members who join later do not get it.
+          if (client.roomId !== data.roomId) {
+            return sendError(ws, 'You are not in this room');
+          }
+          const room = rooms.get(data.roomId);
+          if (!room || typeof data.messageId !== 'string') {
+            return sendError(ws, 'Invalid message');
+          }
+          const index = room.messages.findIndex((m) => m.id === data.messageId);
+          if (index < 0) return sendError(ws, 'Message not found');
+          const isSender = room.messages[index].senderId === clientId;
+          if (!isSender && !isOwnerToken(room, data.ownerToken)) {
+            return sendError(ws, 'Only the sender or the room owner can delete this message');
+          }
+          room.messages.splice(index, 1);
+          addTombstone(room.deletedMessageIds, data.messageId);
+          return broadcastToRoom(room, { type: 'message_deleted', roomId: room.id, messageId: data.messageId });
         }
 
         case 'wrapped_key': {
@@ -469,7 +521,13 @@ function createChatServer({
               return sendError(ws, 'History chunk too large');
             }
           }
-          return send(target.ws, { ...data, fromId: clientId, toId: undefined });
+          const room2 = rooms.get(data.roomId);
+          const payload = { ...data, fromId: clientId, toId: undefined };
+          if (data.type === 'history_chunk' && room2) {
+            // Records deleted for everyone are never passed on.
+            payload.records = data.records.filter((r) => !room2.deletedMessageIds.has(r.id));
+          }
+          return send(target.ws, payload);
         }
 
         default:
@@ -497,6 +555,7 @@ function createChatServer({
       isOwner,
       members: [...room.members.values()].map((m) => memberPublicView(room, m)),
       history: room.messages,
+      deletedMessageIds: [...room.deletedMessageIds],
     };
   }
 
