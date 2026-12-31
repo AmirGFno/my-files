@@ -71,7 +71,6 @@ class _ConfigScreenState extends State<ConfigScreen> {
       appBar: AppBar(
         flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
         title: Text(S.t(widget.isSetup ? 'setupTitle' : 'settingsTitle')),
-        flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
       ),
       body: AppBackground(
         child: SafeArea(
