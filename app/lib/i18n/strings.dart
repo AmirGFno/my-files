@@ -214,6 +214,8 @@ class S {
     },
     'restoreRoom': {'fa': 'بازیابی', 'en': 'Restore'},
     'notOnServer': {'fa': 'روی سرور نیست', 'en': 'Not on the server'},
+    'fileCancelled': {'fa': 'انتقال فایل لغو شد', 'en': 'File transfer cancelled'},
+    'fileTransferring': {'fa': 'در حال انتقال فایل', 'en': 'Transferring file'},
     'deleteFromDeviceConfirm': {
       'fa': 'همه داده‌های این چت از این دستگاه پاک شود؟ (پیام‌ها، کلید و تاریخچه)',
       'en': 'Delete all data of this chat from this device? (messages, key and history)',

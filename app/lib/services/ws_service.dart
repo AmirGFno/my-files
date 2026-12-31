@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -72,9 +73,16 @@ class WsService {
   }
 
   void _onData(dynamic data, Completer<void> welcome) {
+    if (data is! String) {
+      // Binary frames carry file chunks. Published as raw bytes.
+      if (data is List<int>) {
+        _controller.add({'type': '__binary', 'data': data is Uint8List ? data : Uint8List.fromList(data)});
+      }
+      return;
+    }
     final Map<String, dynamic> msg;
     try {
-      msg = jsonDecode(data as String) as Map<String, dynamic>;
+      msg = jsonDecode(data) as Map<String, dynamic>;
     } catch (_) {
       return; // Ignore malformed frames.
     }
@@ -121,6 +129,14 @@ class WsService {
     final channel = _channel;
     if (channel == null || !isConnected) return false;
     channel.sink.add(jsonEncode(payload));
+    return true;
+  }
+
+  /// Sends one binary frame (a file chunk). Returns false when not connected.
+  bool sendBytes(Uint8List bytes) {
+    final channel = _channel;
+    if (channel == null || !isConnected) return false;
+    channel.sink.add(bytes);
     return true;
   }
 

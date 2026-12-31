@@ -66,7 +66,7 @@ class ChatItem {
       iv: json['iv'] as String,
       ciphertext: json['ciphertext'] as String,
       mac: json['mac'] as String,
-    );
+    )..transferId = json['transferId'] as String?;
   }
 
   /// The encrypted record as saved on this device (no plain text).
@@ -78,6 +78,7 @@ class ChatItem {
         'iv': iv,
         'ciphertext': ciphertext,
         'mac': mac,
+        if (transferId != null) 'transferId': transferId,
       };
 
   final String id;
@@ -98,6 +99,17 @@ class ChatItem {
 
   /// Only set on messages this device sent.
   SendStatus? sendStatus;
+
+  /// Chunked files: the transfer the bytes arrive under.
+  String? transferId;
+
+  /// Chunked files: name, type and size, from the encrypted envelope.
+  String? fileName;
+  String? fileMime;
+  int fileSize = 0;
+
+  /// Progress of a chunked transfer still in progress (0..1). Null when none.
+  double? transferProgress;
 
   DateTime get localTime => DateTime.fromMillisecondsSinceEpoch(timestamp).toLocal();
 

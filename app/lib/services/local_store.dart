@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
@@ -179,7 +180,43 @@ class LocalStore {
     await clearHistory(roomId);
     await _storage.delete(key: _keysName(roomId));
     if (_safeId.hasMatch(roomId)) {
+      final dir = Directory(p.join((await _baseDir()).path, 'files', roomId));
+      if (await dir.exists()) await dir.delete(recursive: true);
       await _forgetInIndex(roomId);
     }
+  }
+
+  static final RegExp _safeTransfer = RegExp(r'^[0-9a-f]{32}$');
+
+  Future<File?> _blobFile(String roomId, String transferId) async {
+    if (!_safeId.hasMatch(roomId) || !_safeTransfer.hasMatch(transferId)) return null;
+    return File(p.join((await _baseDir()).path, 'files', roomId, '$transferId.bin'));
+  }
+
+  /// Saves the sealed chunks of one file, exactly as they travelled. Never plain bytes.
+  Future<void> writeFileBlob(String roomId, String transferId, Uint8List data) {
+    return _serial(() async {
+      final file = await _blobFile(roomId, transferId);
+      if (file == null) return;
+      await file.parent.create(recursive: true);
+      final tmp = File('${file.path}.tmp');
+      await tmp.writeAsBytes(data, flush: true);
+      await tmp.rename(file.path);
+    });
+  }
+
+  Future<Uint8List?> readFileBlob(String roomId, String transferId) {
+    return _serial(() async {
+      final file = await _blobFile(roomId, transferId);
+      if (file == null || !await file.exists()) return null;
+      return file.readAsBytes();
+    });
+  }
+
+  Future<void> deleteFileBlob(String roomId, String transferId) {
+    return _serial(() async {
+      final file = await _blobFile(roomId, transferId);
+      if (file != null && await file.exists()) await file.delete();
+    });
   }
 }

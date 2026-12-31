@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../i18n/strings.dart';
 import '../models/chat_item.dart';
 import 'crypto_service.dart';
+import 'file_crypto.dart';
 import 'local_store.dart';
 import 'ws_service.dart';
 
@@ -59,6 +61,48 @@ class RoomMember {
 }
 
 /// A one-off notice for the chat screen (snackbar), optionally closing the room.
+/// A chunked file this device is sending: how many chunks the host has acknowledged.
+class _Outgoing {
+  _Outgoing(this.id, this.chunks);
+
+  final String id;
+  final int chunks;
+  int acked = 0;
+  bool cancelled = false;
+  Completer<void>? _waiter;
+
+  void onAck(int index) {
+    if (index + 1 > acked) acked = index + 1;
+    _release();
+  }
+
+  void cancel() {
+    cancelled = true;
+    _release();
+  }
+
+  void _release() {
+    _waiter?.complete();
+    _waiter = null;
+  }
+
+  /// Waits for the next ack or cancel. Throws TimeoutException after [timeout].
+  Future<void> wait(Duration timeout) {
+    final waiter = _waiter ??= Completer<void>();
+    return waiter.future.timeout(timeout);
+  }
+}
+
+/// A chunked file this device is receiving: sealed chunks so far, in order.
+class _Incoming {
+  _Incoming({required this.size, required this.chunkSize, required this.chunks});
+
+  final int size;
+  final int chunkSize;
+  final int chunks;
+  final List<Uint8List> parts = [];
+}
+
 class RoomEvent {
   const RoomEvent(this.message, {this.roomClosed = false, this.historyPrompt = false});
 
@@ -142,6 +186,8 @@ class RoomController extends ChangeNotifier {
   final Set<String> _ids = {};
   /// Messages waiting to be saved until they decrypt (file storage is off).
   final Set<String> _deferredSave = {};
+  final Map<String, _Outgoing> _outgoing = {};
+  final Map<String, _Incoming> _incoming = {};
   bool _historyRequested = false;
   int _historyRetries = 0;
   _IncomingHistory? _incoming;
@@ -231,6 +277,16 @@ class RoomController extends ChangeNotifier {
       }
       return;
     }
+    // File chunks and acks are tied to a transfer, not a room message.
+    if (type == '__binary') {
+      final data = msg['data'];
+      if (data is Uint8List) _onFrame(data);
+      return;
+    }
+    if (type == 'file_ack') {
+      _onFileAck(msg);
+      return;
+    }
     if (msg['roomId'] != roomId) return;
 
     switch (type) {
@@ -255,6 +311,10 @@ class RoomController extends ChangeNotifier {
         _onKicked(msg);
       case 'message_deleted':
         _onMessageDeleted(msg);
+      case 'file_start':
+        _onFileStart(msg);
+      case 'file_cancel':
+        _onFileCancel(msg);
       case 'history_request':
         _serveHistory(msg);
       case 'history_unavailable':
@@ -521,6 +581,11 @@ class RoomController extends ChangeNotifier {
         ..file = null
         ..text = null
         ..replyTo = null;
+      final transfer = item.transferId;
+      if (transfer != null) {
+        _incoming.remove(transfer);
+        store.deleteFileBlob(roomId, transfer).catchError((_) {});
+      }
       stubs.add(item);
     }
     if (stubs.isNotEmpty) _save(stubs);
@@ -577,12 +642,16 @@ class RoomController extends ChangeNotifier {
     };
     if (item.state == ItemState.deleted) return {...stub, 'deleted': true};
     if (item.state == ItemState.unavailable) return {...stub, 'fileStub': true};
-    if (item.file != null && !keepFiles) return {...stub, 'fileStub': true};
+    if ((item.file != null || item.transferId != null) && !keepFiles) {
+      return {...stub, 'fileStub': true};
+    }
     return item.toJson();
   }
 
   void _onIncoming(Map<String, dynamic> msg) {
     final item = ChatItem.fromJson(msg);
+    final transfer = item.transferId;
+    if (transfer != null) messages.removeWhere((m) => m.id == 'xfer-$transfer');
     // Our own message comes back as an echo: mark it delivered and keep it locally.
     final index = messages.indexWhere((m) => m.id == item.id);
     if (index >= 0) {
@@ -614,6 +683,7 @@ class RoomController extends ChangeNotifier {
         );
         _applyPlain(item, plain);
         item.state = ItemState.ready;
+        if (item.transferId != null) await _attachFile(item);
         if (_deferredSave.remove(item.id)) _save([item]);
         return;
       } catch (_) {
@@ -636,6 +706,13 @@ class RoomController extends ChangeNotifier {
           return;
         }
         final file = obj['file'];
+        if (file is Map && file['data'] is! String) {
+          // Chunked file: name, type and size. The bytes come as chunks (see _attachFile).
+          item.fileName = file['name']?.toString() ?? 'file';
+          item.fileMime = file['mime']?.toString() ?? 'application/octet-stream';
+          item.fileSize = (file['size'] as num?)?.toInt() ?? 0;
+          return;
+        }
         if (file is Map) {
           item.file = FileRef(
             name: file['name']?.toString() ?? 'file',
@@ -668,22 +745,338 @@ class RoomController extends ChangeNotifier {
     await _sendEnvelope({'v': 1, 'text': trimmed}, replyTo: replyTo, text: trimmed);
   }
 
-  /// Sends a file of at most [kMaxFileBytes]. Returns an error message, or null when sent.
+  /// Sends a file of at most [kMaxFileBytes] in encrypted chunks. Returns an error
+  /// message, or null when the transfer has started (it continues in the background).
   Future<String?> sendFile(String name, Uint8List bytes, String mime, {ReplyRef? replyTo}) async {
     if (bytes.length > kMaxFileBytes) return S.t('fileTooLarge');
     if (bytes.isEmpty) return S.t('fileEmpty');
     if (!canSend) return S.t('notConnected');
-    final file = FileRef(name: name, mime: mime, size: bytes.length, bytes: bytes);
-    await _sendEnvelope(
-      {
+    final key = _primary;
+    final me = selfId;
+    if (key == null || me == null) return S.t('notConnected');
+
+    final transferId = _randomHex(16);
+    final id = _newId();
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final chunks = (bytes.length + kFileChunkSize - 1) ~/ kFileChunkSize;
+    // The name and type travel inside the encrypted envelope, like any message.
+    final meta = await crypto.encryptMessage(
+      roomKey: key,
+      roomId: roomId,
+      senderId: me,
+      timestamp: timestamp,
+      plaintext: jsonEncode({
         'v': 1,
-        'file': {'name': name, 'mime': mime, 'size': bytes.length, 'data': base64Encode(bytes)},
-      },
-      replyTo: replyTo,
-      file: file,
+        if (replyTo != null) 'replyTo': replyTo.toJson(),
+        'file': {'name': name, 'mime': mime, 'size': bytes.length},
+      }),
     );
+
+    final item = ChatItem(
+      id: id,
+      senderId: me,
+      senderName: '',
+      timestamp: timestamp,
+      iv: meta.iv,
+      ciphertext: meta.ciphertext,
+      mac: meta.mac,
+    )
+      ..state = ItemState.ready
+      ..replyTo = replyTo
+      ..sendStatus = SendStatus.sending
+      ..transferId = transferId
+      ..fileName = name
+      ..fileMime = mime
+      ..fileSize = bytes.length
+      ..transferProgress = 0
+      ..file = FileRef(name: name, mime: mime, size: bytes.length, bytes: bytes);
+    messages.add(item);
+    _ids.add(id);
+    final out = _Outgoing(transferId, chunks);
+    _outgoing[transferId] = out;
+    _changed();
+    unawaited(_runSend(item, out, bytes, key, me, meta));
     return null;
   }
+
+  /// Sends the chunks with at most [kFileWindow] unacknowledged, then the envelope.
+  Future<void> _runSend(
+    ChatItem item,
+    _Outgoing out,
+    Uint8List bytes,
+    SecretKey key,
+    String me,
+    EncryptedBlob meta,
+  ) async {
+    final keyBytes = Uint8List.fromList(await key.extractBytes());
+    final sealed = <Uint8List>[];
+    try {
+      final started = ws.send({
+        'type': 'file_start',
+        'roomId': roomId,
+        'transferId': out.id,
+        'size': bytes.length,
+        'chunkSize': kFileChunkSize,
+        'chunks': out.chunks,
+      });
+      if (!started) return _failSend(item, out);
+
+      for (var i = 0; i < out.chunks; i++) {
+        while (!out.cancelled && i - out.acked >= kFileWindow) {
+          await out.wait(kFileAckTimeout);
+        }
+        if (out.cancelled) return;
+        final start = i * kFileChunkSize;
+        final end = min(start + kFileChunkSize, bytes.length);
+        final part = await compute(
+          sealChunkJob,
+          ChunkSealJob(
+            key: keyBytes,
+            data: Uint8List.sublistView(bytes, start, end),
+            aad: _chunkAad(roomId, me, out.id, i),
+            nonce: _randomBytes(12),
+          ),
+        );
+        if (out.cancelled) return;
+        sealed.add(part);
+        if (!ws.sendBytes(_frame(out.id, i, part))) return _failSend(item, out);
+      }
+
+      while (!out.cancelled && out.acked < out.chunks) {
+        await out.wait(kFileAckTimeout);
+      }
+      if (out.cancelled) return;
+      _outgoing.remove(out.id);
+      final ended = ws.send({
+        'type': 'file_end',
+        'roomId': roomId,
+        'transferId': out.id,
+        'id': item.id,
+        'timestamp': item.timestamp,
+        'iv': meta.iv,
+        'ciphertext': meta.ciphertext,
+        'mac': meta.mac,
+      });
+      if (!ended) return _failSend(item, out);
+
+      item.transferProgress = null;
+      if (saveFilesLocally()) {
+        store.writeFileBlob(roomId, out.id, _joinParts(sealed)).catchError((_) {});
+      }
+      // The host echoes the message back; until then it counts as sending.
+      _sendTimers[item.id] = Timer(kSendTimeout, () {
+        if (item.sendStatus == SendStatus.sending) {
+          item.sendStatus = SendStatus.failed;
+          _changed();
+        }
+      });
+      _changed();
+    } catch (_) {
+      _failSend(item, out);
+    }
+  }
+
+  void _failSend(ChatItem item, _Outgoing out) {
+    if (!out.cancelled) {
+      out.cancel();
+      ws.send({'type': 'file_cancel', 'roomId': roomId, 'transferId': out.id});
+    }
+    _outgoing.remove(out.id);
+    item.transferProgress = null;
+    item.sendStatus = SendStatus.failed;
+    _changed();
+  }
+
+  /// Stops a file this device is sending. Receivers drop the partial file.
+  void cancelFile(ChatItem item) {
+    final id = item.transferId;
+    final out = id == null ? null : _outgoing[id];
+    if (out == null) return;
+    _failSend(item, out);
+  }
+
+  void _onFileAck(Map<String, dynamic> msg) {
+    final id = msg['transferId'];
+    final index = msg['index'];
+    if (id is! String || index is! int) return;
+    final out = _outgoing[id];
+    if (out == null) return;
+    out.onAck(index);
+    final item = _itemForTransfer(id);
+    if (item != null) item.transferProgress = out.acked / out.chunks;
+    _changed();
+  }
+
+  /// A new chunked file is starting in this room: show a placeholder with progress.
+  void _onFileStart(Map<String, dynamic> msg) {
+    final id = msg['transferId'];
+    final from = msg['fromId'];
+    final size = msg['size'];
+    final chunkSize = msg['chunkSize'];
+    final chunks = msg['chunks'];
+    if (id is! String || from is! String || size is! int || chunkSize is! int || chunks is! int) return;
+    if (from == selfId) return;
+    _incoming[id] = _Incoming(size: size, chunkSize: chunkSize, chunks: chunks);
+    messages.add(
+      ChatItem(
+        id: 'xfer-$id',
+        senderId: from,
+        senderName: members[from]?.name ?? '',
+        timestamp: DateTime.now().millisecondsSinceEpoch,
+        iv: '',
+        ciphertext: '',
+        mac: '',
+      )
+        ..state = ItemState.ready
+        ..transferId = id
+        ..fileSize = size
+        ..transferProgress = 0,
+    );
+    _changed();
+  }
+
+  /// One sealed chunk from a sender. Chunks arrive in order; anything else is ignored.
+  void _onFrame(Uint8List data) {
+    if (data.length <= kFileFrameHeader || data[0] != kFileFrameTag) return;
+    final id = _hex(data, 1, 17);
+    final index = ByteData.sublistView(data, 17, 21).getUint32(0, Endian.big);
+    final incoming = _incoming[id];
+    if (incoming == null || index != incoming.parts.length || index >= incoming.chunks) return;
+    incoming.parts.add(Uint8List.fromList(data.sublist(kFileFrameHeader)));
+    final item = _itemForTransfer(id);
+    if (item != null) item.transferProgress = incoming.parts.length / incoming.chunks;
+    _changed();
+  }
+
+  void _onFileCancel(Map<String, dynamic> msg) {
+    final id = msg['transferId'];
+    if (id is! String) return;
+    _incoming.remove(id);
+    final out = _outgoing.remove(id);
+    out?.cancel();
+    messages.removeWhere((m) => m.id == 'xfer-$id');
+    for (final m in messages) {
+      if (m.transferId != id) continue;
+      m.transferProgress = null;
+      if (out != null) m.sendStatus = SendStatus.failed;
+    }
+    _emit(RoomEvent(S.t('fileCancelled')));
+    _changed();
+  }
+
+  ChatItem? _itemForTransfer(String id) {
+    for (final m in messages) {
+      if (m.transferId == id) return m;
+    }
+    return null;
+  }
+
+  /// Decrypts a chunked file once its envelope is known. The bytes come from the
+  /// chunks in memory, or from the saved blob. Never throws; the file stays
+  /// unavailable when something is missing.
+  Future<void> _attachFile(ChatItem item) async {
+    final id = item.transferId;
+    final size = item.fileSize;
+    if (id == null || size <= 0) return;
+    try {
+      final incoming = _incoming[id];
+      final chunkSize = incoming?.chunkSize ?? kFileChunkSize;
+      final chunks = (size + chunkSize - 1) ~/ chunkSize;
+      var parts = incoming != null && incoming.parts.length == chunks ? incoming.parts : null;
+      if (parts == null) {
+        final blob = await store.readFileBlob(roomId, id);
+        if (blob == null) return;
+        parts = _splitBlob(blob, size, chunkSize);
+        if (parts == null) return;
+      }
+
+      final keys = [for (final entry in _keys) Uint8List.fromList(await entry.key.extractBytes())];
+      final out = BytesBuilder(copy: false);
+      for (var i = 0; i < chunks; i++) {
+        final plain = await _openChunk(keys, parts[i], _chunkAad(roomId, item.senderId, id, i));
+        if (plain == null) return; // Keep the chunks: a later key may open them.
+        out.add(plain);
+      }
+      final bytes = out.takeBytes();
+      if (bytes.length != size) return;
+
+      _incoming.remove(id);
+      item.file = FileRef(
+        name: item.fileName ?? 'file',
+        mime: item.fileMime ?? 'application/octet-stream',
+        size: size,
+        bytes: bytes,
+      );
+      item.transferProgress = null;
+      if (incoming != null && saveFilesLocally()) {
+        store.writeFileBlob(roomId, id, _joinParts(parts)).catchError((_) {});
+      }
+      _changed();
+    } catch (_) {
+      // Leave the file unavailable on this device.
+    }
+  }
+
+  Future<Uint8List?> _openChunk(List<Uint8List> keys, Uint8List sealed, Uint8List aad) async {
+    for (final key in keys) {
+      try {
+        return await compute(openChunkJob, ChunkOpenJob(key: key, sealed: sealed, aad: aad));
+      } catch (_) {
+        // Not this key: try the next one.
+      }
+    }
+    return null;
+  }
+
+  /// Cuts a saved blob back into sealed chunks. Null when the sizes do not match.
+  List<Uint8List>? _splitBlob(Uint8List blob, int size, int chunkSize) {
+    final parts = <Uint8List>[];
+    var offset = 0;
+    for (var start = 0; start < size; start += chunkSize) {
+      final length = min(chunkSize, size - start) + kFileChunkOverhead;
+      if (offset + length > blob.length) return null;
+      parts.add(Uint8List.sublistView(blob, offset, offset + length));
+      offset += length;
+    }
+    return offset == blob.length ? parts : null;
+  }
+
+  Uint8List _joinParts(List<Uint8List> parts) {
+    final out = BytesBuilder(copy: false);
+    for (final part in parts) {
+      out.add(part);
+    }
+    return out.takeBytes();
+  }
+
+  /// Chunk additional data: binds each chunk to its room, sender, transfer and position.
+  Uint8List _chunkAad(String roomId, String senderId, String transferId, int index) =>
+      Uint8List.fromList(utf8.encode('chunk|$roomId|$senderId|$transferId|$index'));
+
+  Uint8List _frame(String transferId, int index, Uint8List sealed) {
+    final out = Uint8List(kFileFrameHeader + sealed.length);
+    out[0] = kFileFrameTag;
+    for (var i = 0; i < 16; i++) {
+      out[1 + i] = int.parse(transferId.substring(i * 2, i * 2 + 2), radix: 16);
+    }
+    ByteData.sublistView(out).setUint32(17, index, Endian.big);
+    out.setRange(kFileFrameHeader, out.length, sealed);
+    return out;
+  }
+
+  String _hex(Uint8List data, int start, int end) {
+    final buf = StringBuffer();
+    for (var i = start; i < end; i++) {
+      buf.write(data[i].toRadixString(16).padLeft(2, '0'));
+    }
+    return buf.toString();
+  }
+
+  String _randomHex(int bytes) =>
+      List.generate(bytes, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+
+  Uint8List _randomBytes(int length) =>
+      Uint8List.fromList(List<int>.generate(length, (_) => _random.nextInt(256)));
 
   Future<void> _sendEnvelope(
     Map<String, dynamic> body, {

@@ -27,6 +27,20 @@ const MAX_WS_PAYLOAD_BYTES = 32 * 1024 * 1024;
 const ROOM_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_HISTORY_CHUNK_CHARS = MAX_CIPHERTEXT_LENGTH + 1024 * 1024;
 const MAX_WRAPPED_KEY_LENGTH = 256; // base64 characters
+
+// Chunked file transfer. A file is cut into chunks, each encrypted separately
+// by the sender. The server relays chunk frames as-is and never stores them.
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const FILE_CHUNK_MIN = 256 * 1024;
+const FILE_CHUNK_MAX = 512 * 1024;
+const FILE_WINDOW = 8; // chunks the sender may have unacknowledged (enforced by the client)
+const FILE_FRAME_TAG = 0x46; // 'F'
+const FILE_FRAME_HEADER = 1 + 16 + 4; // tag, transfer id bytes, chunk index (uint32 BE)
+const FILE_CHUNK_OVERHEAD = 12 + 16; // nonce and tag around each encrypted chunk
+const FILE_BUFFER_LIMIT = 16 * 1024 * 1024; // a receiver further behind than this is dropped
+const MAX_TRANSFERS_PER_CLIENT = 2;
+const MAX_FILE_META_CHARS = 4096; // encrypted name and type of a file
+const FILE_ID_PATTERN = /^[0-9a-f]{32}$/;
 const X25519_KEY_BYTES = 32;
 const AES_GCM_IV_BYTES = 12;
 const AES_GCM_MAC_BYTES = 16;
@@ -130,6 +144,49 @@ function createChatServer({
     return null;
   }
 
+  function transfersOf(room) {
+    if (!room.transfers) room.transfers = new Map();
+    return room.transfers;
+  }
+
+  /** Ends a file transfer for everyone in the room. */
+  function dropTransfer(room, transferId, reason, exceptClientId = null) {
+    if (!transfersOf(room).delete(transferId)) return;
+    broadcastToRoom(room, { type: 'file_cancel', roomId: room.id, transferId, reason }, exceptClientId);
+  }
+
+  /** One binary chunk frame from the sender: check it, relay it, acknowledge it. */
+  function handleFileChunk(ws, clientId, buf) {
+    const client = clients.get(clientId);
+    if (!client || !client.roomId) return sendError(ws, 'You are not in this room');
+    if (buf.length <= FILE_FRAME_HEADER || buf[0] !== FILE_FRAME_TAG) {
+      return sendError(ws, 'Invalid file chunk');
+    }
+    const transferId = buf.subarray(1, 17).toString('hex');
+    const index = buf.readUInt32BE(17);
+    const room = rooms.get(client.roomId);
+    const transfer = room && transfersOf(room).get(transferId);
+    if (!transfer || transfer.senderId !== clientId) return sendError(ws, 'Unknown file transfer');
+    if (index !== transfer.next || index >= transfer.chunks) return sendError(ws, 'Chunk out of order');
+    if (buf.length - FILE_FRAME_HEADER > transfer.chunkSize + FILE_CHUNK_OVERHEAD) {
+      return sendError(ws, 'Chunk too large');
+    }
+    transfer.next += 1;
+
+    // Relay the same bytes to every other member. A receiver that cannot keep up ends the transfer.
+    for (const id of room.members.keys()) {
+      if (id === clientId) continue;
+      const member = clients.get(id);
+      if (!member || member.ws.readyState !== member.ws.OPEN) continue;
+      if (member.ws.bufferedAmount > FILE_BUFFER_LIMIT) {
+        dropTransfer(room, transferId, 'receiver too slow');
+        return sendError(ws, 'A member cannot keep up with the file; the transfer was cancelled');
+      }
+      member.ws.send(buf, { binary: true });
+    }
+    send(ws, { type: 'file_ack', transferId, index });
+  }
+
   function broadcastToRoom(room, payload, exceptClientId = null) {
     for (const clientId of room.members.keys()) {
       if (clientId === exceptClientId) continue;
@@ -189,6 +246,12 @@ function createChatServer({
     client.roomId = null;
     if (!room) return;
 
+    // A sender who leaves takes their unfinished transfers with them.
+    if (room.transfers) {
+      for (const [id, transfer] of [...room.transfers]) {
+        if (transfer.senderId === clientId) dropTransfer(room, id, 'sender left', clientId);
+      }
+    }
     room.members.delete(clientId);
     if (room.members.size > 0) {
       broadcastToRoom(room, { type: 'member_left', roomId: room.id, clientId });
@@ -220,7 +283,8 @@ function createChatServer({
     const clientId = randomUUID();
     clients.set(clientId, { ws, name: null, publicKey: null, roomId: null });
 
-    ws.on('message', (raw) => {
+    ws.on('message', (raw, isBinary) => {
+      if (isBinary) return handleFileChunk(ws, clientId, Buffer.from(raw));
       const data = parse(raw);
       if (!data) return sendError(ws, 'Invalid message');
 
@@ -430,6 +494,91 @@ function createChatServer({
             room.messages.splice(0, room.messages.length - MAX_MESSAGES_PER_ROOM);
           }
           // Keep the room under its memory budget: drop the oldest first, never the new one.
+          let total = room.messages.reduce((n, m) => n + m.ciphertext.length, 0);
+          while (room.messages.length > 1 && total > roomCipherBudget) {
+            total -= room.messages.shift().ciphertext.length;
+          }
+          return broadcastToRoom(room, { type: 'message', ...message });
+        }
+
+        case 'file_start': {
+          if (client.roomId !== data.roomId) return sendError(ws, 'You are not in this room');
+          const room = rooms.get(client.roomId);
+          if (!room) return sendError(ws, 'Room not found');
+          if (typeof data.transferId !== 'string' || !FILE_ID_PATTERN.test(data.transferId)) {
+            return sendError(ws, 'Invalid transfer id');
+          }
+          if (!Number.isSafeInteger(data.size) || data.size <= 0 || data.size > MAX_FILE_BYTES) {
+            return sendError(ws, 'File is empty or larger than 10 MB');
+          }
+          if (!Number.isSafeInteger(data.chunkSize)
+            || data.chunkSize < FILE_CHUNK_MIN || data.chunkSize > FILE_CHUNK_MAX) {
+            return sendError(ws, 'Invalid chunk size');
+          }
+          const chunks = Math.ceil(data.size / data.chunkSize);
+          if (data.chunks !== chunks) return sendError(ws, 'Invalid chunk count');
+          const transfers = transfersOf(room);
+          if (transfers.has(data.transferId)) return sendError(ws, 'Transfer already exists');
+          let active = 0;
+          for (const t of transfers.values()) if (t.senderId === clientId) active += 1;
+          if (active >= MAX_TRANSFERS_PER_CLIENT) return sendError(ws, 'Too many file transfers at once');
+          transfers.set(data.transferId, { senderId: clientId, chunkSize: data.chunkSize, chunks, next: 0 });
+          return broadcastToRoom(room, {
+            type: 'file_start',
+            roomId: room.id,
+            transferId: data.transferId,
+            fromId: clientId,
+            size: data.size,
+            chunkSize: data.chunkSize,
+            chunks,
+          }, clientId);
+        }
+
+        case 'file_cancel': {
+          if (client.roomId !== data.roomId) return sendError(ws, 'You are not in this room');
+          const room = rooms.get(client.roomId);
+          const transfer = room && transfersOf(room).get(data.transferId);
+          if (!transfer || transfer.senderId !== clientId) return sendError(ws, 'Unknown file transfer');
+          return dropTransfer(room, data.transferId, 'cancelled');
+        }
+
+        case 'file_end': {
+          // The file's chunks are all relayed. This message carries the encrypted
+          // file name and type, and is stored like any other message.
+          if (client.roomId !== data.roomId) return sendError(ws, 'You are not in this room');
+          const room = rooms.get(client.roomId);
+          if (!room) return sendError(ws, 'Room not found');
+          const transfers = transfersOf(room);
+          const transfer = transfers.get(data.transferId);
+          if (!transfer || transfer.senderId !== clientId) return sendError(ws, 'Unknown file transfer');
+          if (transfer.next !== transfer.chunks) return sendError(ws, 'File is incomplete');
+          if (typeof data.id !== 'string' || data.id.length === 0 || data.id.length > 64) {
+            return sendError(ws, 'Invalid message id');
+          }
+          if (!Number.isSafeInteger(data.timestamp) || data.timestamp <= 0) {
+            return sendError(ws, 'Invalid timestamp');
+          }
+          if (!isBase64OfLength(data.iv, AES_GCM_IV_BYTES)
+            || !isBase64OfLength(data.mac, AES_GCM_MAC_BYTES)
+            || !isBase64Bounded(data.ciphertext, MAX_FILE_META_CHARS)) {
+            return sendError(ws, 'Invalid encrypted message');
+          }
+          transfers.delete(data.transferId);
+          const message = {
+            id: data.id,
+            roomId: room.id,
+            senderId: clientId,
+            senderName: client.name,
+            timestamp: data.timestamp,
+            iv: data.iv,
+            ciphertext: data.ciphertext,
+            mac: data.mac,
+            transferId: data.transferId,
+          };
+          room.messages.push(message);
+          if (room.messages.length > MAX_MESSAGES_PER_ROOM) {
+            room.messages.splice(0, room.messages.length - MAX_MESSAGES_PER_ROOM);
+          }
           let total = room.messages.reduce((n, m) => n + m.ciphertext.length, 0);
           while (room.messages.length > 1 && total > roomCipherBudget) {
             total -= room.messages.shift().ciphertext.length;

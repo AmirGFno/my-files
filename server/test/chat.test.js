@@ -38,8 +38,9 @@ function connect(url = URL) {
     openClients.push(ws);
     ws.inbox = [];
     ws.waiters = [];
-    ws.on('message', (raw) => {
-      const msg = JSON.parse(raw.toString());
+    ws.on('message', (raw, isBinary) => {
+      // Binary frames (file chunks) are kept as raw bytes.
+      const msg = isBinary ? { type: '__binary', data: Buffer.from(raw) } : JSON.parse(raw.toString());
       // A message is either handed to a waiting call or kept in the inbox,
       // never both.
       const waiter = ws.waiters.find((w) => w.pred(msg));
@@ -736,3 +737,111 @@ test('deleted-room tombstones survive a server restart when a tombstone file is 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/** A member of a room, joined and ready to send. */
+async function joinRoomAs(name, roomId) {
+  const member = await joinAs(name);
+  send(member.ws, { type: 'join_room', roomId, publicKey: member.publicKey });
+  await next(member.ws, 'room_joined');
+  return member;
+}
+
+const CHUNK = 256 * 1024;
+const frame = (transferIdHex, index, bytes) => {
+  const header = Buffer.alloc(21);
+  header[0] = 0x46;
+  Buffer.from(transferIdHex, 'hex').copy(header, 1);
+  header.writeUInt32BE(index, 17);
+  return Buffer.concat([header, bytes]);
+};
+const fileEnvelope = (transferId, extra = {}) => ({
+  type: 'file_end',
+  id: randomBytes(8).toString('hex'),
+  timestamp: Date.now(),
+  iv: b64(12),
+  mac: b64(16),
+  ciphertext: b64(120),
+  transferId,
+  ...extra,
+});
+
+test('a chunked file is relayed as binary frames, acknowledged, and ends as one message', async () => {
+  const owner = await joinAs('owner');
+  const roomId = (await createOwnedRoom(owner)).roomId;
+  const member = await joinRoomAs('member', roomId);
+  const sender = owner;
+  const transferId = randomBytes(16).toString('hex');
+  const size = 600 * 1024; // 256 + 256 + 88 KB
+  const sizes = [CHUNK, CHUNK, size - 2 * CHUNK];
+
+  send(sender.ws, { type: 'file_start', roomId, transferId, size, chunkSize: CHUNK, chunks: 3 });
+  const start = await next(member.ws, 'file_start');
+  assert.equal(start.fromId, sender.clientId);
+  assert.equal(start.chunks, 3);
+
+  for (let i = 0; i < 3; i++) {
+    const bytes = randomBytes(sizes[i] + 28);
+    sender.ws.send(frame(transferId, i, bytes));
+    await next(sender.ws, 'file_ack', (m) => m.index === i);
+    const got = await next(member.ws, '__binary');
+    assert.equal(got.data.readUInt32BE(17), i);
+    assert.ok(got.data.subarray(21).equals(bytes), 'chunk bytes must arrive unchanged');
+  }
+
+  send(sender.ws, fileEnvelope(transferId, { roomId }));
+  const stored = await next(member.ws, 'message', (m) => m.transferId === transferId);
+  assert.equal(stored.senderId, sender.clientId);
+});
+
+test('file chunks are refused when out of order, from a non-sender, too large, or over the size limit', async () => {
+  const owner = await joinAs('owner2');
+  const roomId = (await createOwnedRoom(owner)).roomId;
+  const other = await joinRoomAs('other', roomId);
+  const transferId = randomBytes(16).toString('hex');
+
+  send(owner.ws, { type: 'file_start', roomId, transferId, size: 2 * CHUNK, chunkSize: CHUNK, chunks: 2 });
+  await next(other.ws, 'file_start');
+
+  // Only the sender may send chunks.
+  other.ws.send(frame(transferId, 0, randomBytes(64)));
+  assert.equal((await next(other.ws, 'error')).message, 'Unknown file transfer');
+
+  // Index 1 before index 0.
+  owner.ws.send(frame(transferId, 1, randomBytes(64)));
+  assert.equal((await next(owner.ws, 'error')).message, 'Chunk out of order');
+
+  // A chunk bigger than the announced chunk size.
+  owner.ws.send(frame(transferId, 0, randomBytes(CHUNK + 100)));
+  assert.equal((await next(owner.ws, 'error')).message, 'Chunk too large');
+
+  // Files over 10 MB, and mismatched chunk counts.
+  send(owner.ws, { type: 'file_start', roomId, transferId: randomBytes(16).toString('hex'), size: 11 * 1024 * 1024, chunkSize: CHUNK, chunks: 44 });
+  assert.match((await next(owner.ws, 'error')).message, /10 MB/);
+  send(owner.ws, { type: 'file_start', roomId, transferId: randomBytes(16).toString('hex'), size: 2 * CHUNK, chunkSize: CHUNK, chunks: 5 });
+  assert.equal((await next(owner.ws, 'error')).message, 'Invalid chunk count');
+
+  // Ending an incomplete file is refused.
+  send(owner.ws, fileEnvelope(transferId, { roomId }));
+  assert.equal((await next(owner.ws, 'error')).message, 'File is incomplete');
+});
+
+test('a file transfer can be cancelled, and ends when its sender leaves', async () => {
+  const owner = await joinAs('owner3');
+  const roomId = (await createOwnedRoom(owner)).roomId;
+  const member = await joinRoomAs('member3', roomId);
+
+  const cancelled = randomBytes(16).toString('hex');
+  send(owner.ws, { type: 'file_start', roomId, transferId: cancelled, size: CHUNK, chunkSize: CHUNK, chunks: 1 });
+  await next(member.ws, 'file_start');
+  send(owner.ws, { type: 'file_cancel', roomId, transferId: cancelled });
+  const c = await next(member.ws, 'file_cancel');
+  assert.equal(c.transferId, cancelled);
+
+  const orphan = randomBytes(16).toString('hex');
+  send(owner.ws, { type: 'file_start', roomId, transferId: orphan, size: CHUNK, chunkSize: CHUNK, chunks: 1 });
+  await next(member.ws, 'file_start');
+  send(owner.ws, { type: 'leave_room', roomId });
+  const left = await next(member.ws, 'file_cancel', (m) => m.transferId === orphan);
+  assert.equal(left.reason, 'sender left');
+});
+
