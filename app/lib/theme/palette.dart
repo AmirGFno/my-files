@@ -115,7 +115,6 @@ class Palette {
         centerTitle: false,
         surfaceTintColor: Colors.transparent,
         titleTextStyle: TextStyle(color: text, fontSize: 17, fontWeight: FontWeight.w600),
-        flexibleSpace: GlassBar(palette: this),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,

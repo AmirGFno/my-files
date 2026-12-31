@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -473,6 +472,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
