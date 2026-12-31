@@ -82,14 +82,14 @@ jobs:
           python3 /tmp/annotate.py analyze.log
           exit $code
 
-      - name: Build release APKs (one per ABI, smaller downloads)
-        run: flutter build apk --release --split-per-abi
+      - name: Build release APK
+        run: flutter build apk --release
 
-      - name: Upload APKs
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: app/build/app/outputs/flutter-apk/app-*-release.apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
 
   windows:
     name: Windows release
