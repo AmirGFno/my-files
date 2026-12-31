@@ -29,7 +29,7 @@ const Duration kSendTimeout = Duration(seconds: 10);
 const int kMaxMessages = 100;
 
 /// Largest file that can be sent (before encryption).
-const int kMaxFileBytes = 1024 * 1024;
+const int kMaxFileBytes = 10 * 1024 * 1024;
 
 class RoomMember {
   const RoomMember({

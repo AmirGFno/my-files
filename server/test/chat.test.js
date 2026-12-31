@@ -32,9 +32,9 @@ after(() => {
 });
 
 /** Opens a client that buffers every incoming message. */
-function connect() {
+function connect(url = URL) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(URL);
+    const ws = new WebSocket(url);
     openClients.push(ws);
     ws.inbox = [];
     ws.waiters = [];
@@ -85,8 +85,8 @@ function send(ws, obj) {
   ws.send(JSON.stringify(obj));
 }
 
-async function joinAs(name) {
-  const ws = await connect();
+async function joinAs(name, url = URL) {
+  const ws = await connect(url);
   const pk = publicKey();
   send(ws, { type: 'join', name, publicKey: pk });
   const welcome = await next(ws, 'welcome');
@@ -351,7 +351,7 @@ test('welcome carries the protocol version', async () => {
   ws.close();
 });
 
-test('a file-sized encrypted envelope (about 1 MB) is relayed; anything larger is rejected', async () => {
+test('a file-sized encrypted envelope (10 MB) is relayed; anything larger is rejected', async () => {
   const a = await joinAs('Sender');
   const roomId = await createRoom(a);
   send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
@@ -368,7 +368,7 @@ test('a file-sized encrypted envelope (about 1 MB) is relayed; anything larger i
   const got = await next(b.ws, 'message');
   assert.equal(got.ciphertext.length, 1900000);
 
-  send(a.ws, { type: 'message', roomId, id: 'big-2', iv, ciphertext: 'A'.repeat(2000004), mac, timestamp: Date.now() });
+  send(a.ws, { type: 'message', roomId, id: 'big-2', iv, ciphertext: 'A'.repeat(19000004), mac, timestamp: Date.now() });
   assert.match((await next(a.ws, 'error')).message, /Invalid encrypted message/);
   a.ws.close();
   b.ws.close();
@@ -490,4 +490,33 @@ test('kick_member is owner only; the target is told, others see member_kicked, a
   assert.match((await next(guest.ws, 'error')).message, /not in this room/);
 
   [owner, guest, third].forEach((x) => x.ws.close());
+});
+
+test('per-room memory budget evicts the oldest encrypted messages first', async () => {
+  const port2 = PORT + 2000;
+  const url2 = `ws://127.0.0.1:${port2}`;
+  const small = createChatServer({ port: port2, host: '127.0.0.1', roomCipherBudget: 3000000 });
+  try {
+    const a = await joinAs('Budget', url2);
+    send(a.ws, { type: 'create_room', name: 'budget' });
+    const { room } = await next(a.ws, 'room_created');
+    send(a.ws, { type: 'join_room', roomId: room.id, publicKey: a.publicKey });
+    await next(a.ws, 'room_joined');
+
+    const iv = Buffer.alloc(12, 1).toString('base64');
+    const mac = Buffer.alloc(16, 2).toString('base64');
+    for (const id of ['m1', 'm2', 'm3']) {
+      send(a.ws, { type: 'message', roomId: room.id, id, iv, ciphertext: 'A'.repeat(1200000), mac, timestamp: Date.now() });
+      await next(a.ws, 'message', (m) => m.id === id);
+    }
+
+    const b = await joinAs('Later', url2);
+    send(b.ws, { type: 'join_room', roomId: room.id, publicKey: b.publicKey });
+    const joined = await next(b.ws, 'room_joined');
+    assert.deepEqual(joined.history.map((m) => m.id), ['m2', 'm3']);
+    a.ws.close();
+    b.ws.close();
+  } finally {
+    small.close();
+  }
 });
