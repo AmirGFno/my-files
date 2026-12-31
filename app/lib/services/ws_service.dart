@@ -35,6 +35,9 @@ class WsService {
   /// of (roomId -> token). Kept in memory only, for this app session.
   final Map<String, String> ownerTokens = {};
 
+  /// Rooms this device is recreating (restore). Their room_created reply must not open a new screen.
+  final Set<String> restoringRooms = {};
+
   Stream<Map<String, dynamic>> get messages => _controller.stream;
 
   bool get isConnected => status.value == ConnStatus.connected;
@@ -83,6 +86,8 @@ class WsService {
       }
       clientId = msg['clientId'] as String?;
       if (!welcome.isCompleted) welcome.complete();
+      // Listeners need the welcome too: it carries the deleted-room list.
+      _controller.add(msg);
       return;
     }
     if (msg['type'] == 'room_created') {

@@ -3,7 +3,9 @@ import 'dart:typed_data';
 import '../i18n/strings.dart';
 
 /// Decryption state of one message in the chat.
-enum ItemState { pending, ready, failed }
+/// `deleted`: removed for everyone or for this device (placeholder or hidden).
+/// `unavailable`: a file that is not kept on this device.
+enum ItemState { pending, ready, failed, deleted, unavailable }
 
 /// Delivery state of a message this device sent.
 enum SendStatus { sending, sent, failed }
