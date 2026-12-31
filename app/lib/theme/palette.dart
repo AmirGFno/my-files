@@ -20,6 +20,8 @@ class Palette {
     required this.danger,
     required this.onAccent,
     required this.glow,
+    required this.scrim,
+    required this.onScrim,
   });
 
   /// Neon terminal look: black/green, monospace font, glow and scan lines.
@@ -79,6 +81,10 @@ class Palette {
   final Color danger;
   final Color onAccent;
   final Color glow;
+
+  /// Dark overlay behind full-screen images, and the icon colour on it.
+  final Color scrim;
+  final Color onScrim;
 
   /// Soft and feminine: blush-pink accents with sky-blue companions on a
   /// powder background. Rounded, gentle shadows.
