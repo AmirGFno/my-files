@@ -76,7 +76,38 @@ class Palette {
   final Color onAccent;
   final Color glow;
 
-  static Palette of(String theme) => theme == 'hacker' ? hacker : clean;
+  /// Modern, bright look: purple accent with a sky-blue companion on a soft lavender base.
+  static const purple = Palette(
+    dark: false,
+    fontFamily: null,
+    bg: Color(0xFFF5F3FF),
+    surface: Color(0xFFFFFFFF),
+    card: Color(0xFFFFFFFF),
+    border: Color(0xFFE4DBFF),
+    accent: Color(0xFF7C3AED),
+    accentSoft: Color(0xFF38BDF8),
+    text: Color(0xFF2E1065),
+    textMuted: Color(0xFF6B5B95),
+    bubbleMine: Color(0xFFEDE9FE),
+    bubbleOther: Color(0xFFFFFFFF),
+    danger: Color(0xFFE11D48),
+    onAccent: Color(0xFFFFFFFF),
+    glow: Color(0x557C3AED),
+  );
+
+  static Palette of(String theme) {
+    switch (theme) {
+      case 'hacker':
+        return hacker;
+      case 'purple':
+        return purple;
+      default:
+        return clean;
+    }
+  }
+
+  /// Accent-to-sky gradient used for header lines and highlights.
+  LinearGradient get gradient => LinearGradient(colors: [accent, accentSoft]);
 
   ThemeData toThemeData([String? fontOverride]) {
     final family = fontOverride ?? fontFamily;
@@ -166,21 +197,34 @@ class GlassBar extends StatelessWidget {
     return ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                p.surface.withValues(alpha: p.dark ? 0.92 : 0.86),
-                p.surface.withValues(alpha: p.dark ? 0.78 : 0.70),
-              ],
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      p.surface.withValues(alpha: p.dark ? 0.92 : 0.86),
+                      p.surface.withValues(alpha: p.dark ? 0.78 : 0.70),
+                    ],
+                  ),
+                  boxShadow: p.dark
+                      ? [BoxShadow(color: p.glow, blurRadius: 14)]
+                      : [BoxShadow(color: p.glow.withValues(alpha: 0.12), blurRadius: 14, offset: const Offset(0, 4))],
+                ),
+              ),
             ),
-            border: Border(bottom: BorderSide(color: p.accent.withValues(alpha: p.dark ? 0.55 : 0.22))),
-            boxShadow: p.dark
-                ? [BoxShadow(color: p.glow, blurRadius: 14)]
-                : const [BoxShadow(color: Color(0x142563EB), blurRadius: 14, offset: Offset(0, 4))],
-          ),
+            // Gradient edge: neon green on hacker, accent to sky blue on the others.
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 2,
+              child: DecoratedBox(decoration: BoxDecoration(gradient: p.gradient)),
+            ),
+          ],
         ),
       ),
     );

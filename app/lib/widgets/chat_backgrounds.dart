@@ -7,6 +7,20 @@ import '../theme/palette.dart';
 /// Background ids per theme. Labels are in i18n as `bg_<id>`.
 const List<String> kHackerBackgrounds = ['matrix', 'scanline', 'circuit', 'particles', 'plain'];
 const List<String> kCleanBackgrounds = ['dots', 'grid', 'gradient', 'shapes', 'paper', 'plain'];
+/// The purple theme uses the soft styles, with a gradient by default.
+const List<String> kPurpleBackgrounds = ['gradient', 'shapes', 'dots', 'grid', 'paper', 'plain'];
+
+/// Background choices for a theme.
+List<String> backgroundsFor(String theme) {
+  switch (theme) {
+    case 'hacker':
+      return kHackerBackgrounds;
+    case 'purple':
+      return kPurpleBackgrounds;
+    default:
+      return kCleanBackgrounds;
+  }
+}
 
 /// Chat background. Animated styles (matrix, scan band, particles) run one
 /// shared ticker; static styles never repaint. All drawing is in a

@@ -37,6 +37,21 @@ class S {
     'languageLabel': {'fa': 'زبان', 'en': 'Language'},
     'themeHacker': {'fa': 'هکری', 'en': 'Hacker'},
     'themeClean': {'fa': 'تمیز', 'en': 'Clean'},
+    'themePurple': {'fa': 'بنفش و آبی آسمانی', 'en': 'Purple & sky blue'},
+    'confirmSendFileTitle': {'fa': 'ارسال فایل', 'en': 'Send file'},
+    'confirmSendFileBody': {
+      'fa': '«{name}» ({size}) رمزنگاری سرتاسری و ارسال می‌شود. ادامه می‌دهید؟',
+      'en': '"{name}" ({size}) will be sent end-to-end encrypted. Continue?',
+    },
+    'confirmSend': {'fa': 'ارسال', 'en': 'Send'},
+    'portBusyForeign': {
+      'fa': 'پورت {port} توسط برنامه دیگری اشغال است. برنامه از پورت‌های بعدی استفاده می‌کند.',
+      'en': 'Port {port} is used by another program. The app will use the next free port.',
+    },
+    'noFreePort': {
+      'fa': 'هیچ‌کدام از پورت‌های {ports} آزاد نیست. برنامه‌های اضافی را ببندید.',
+      'en': 'None of the ports {ports} is free. Close other programs and try again.',
+    },
     'langFa': {'fa': 'فارسی', 'en': 'Persian'},
     'langEn': {'fa': 'English', 'en': 'English'},
     'connectAndSave': {'fa': 'اتصال و ذخیره', 'en': 'Connect & save'},

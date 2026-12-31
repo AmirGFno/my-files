@@ -1,96 +1,21 @@
 import 'package:flutter/material.dart';
 
 import '../app/app_controller.dart';
-import '../theme/palette.dart';
+import 'chat_backgrounds.dart';
 
-/// Screen background. The clean theme is a plain color. The hacker theme
-/// adds a grid, a moving scan line and scan lines, drawn with a CustomPainter.
-class AppBackground extends StatefulWidget {
+/// Screen background for lists, settings and connecting screens. It uses the
+/// same background the user picked for chats (ChatBackground), so every screen
+/// matches the theme and the chosen style.
+class AppBackground extends StatelessWidget {
   const AppBackground({super.key, required this.child});
 
   final Widget child;
 
   @override
-  State<AppBackground> createState() => _AppBackgroundState();
-}
-
-class _AppBackgroundState extends State<AppBackground> with SingleTickerProviderStateMixin {
-  late final AnimationController _scan = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 6),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _scan.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final p = app.palette;
-    if (!app.isHacker) {
-      return ColoredBox(color: p.bg, child: widget.child);
-    }
-    return Stack(
-      children: [
-        Positioned.fill(child: ColoredBox(color: p.bg)),
-        Positioned.fill(
-          child: IgnorePointer(
-            child: RepaintBoundary(
-              child: CustomPaint(painter: _HackerPainter(p, _scan)),
-            ),
-          ),
-        ),
-        Positioned.fill(child: widget.child),
-      ],
-    );
+    return ChatBackground(id: app.chatBackground, palette: app.palette, child: child);
   }
-}
-
-class _HackerPainter extends CustomPainter {
-  _HackerPainter(this.palette, this.animation) : super(repaint: animation);
-
-  final Palette palette;
-  final Animation<double> animation;
-
-  static const _step = 36.0;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final grid = Paint()
-      ..color = palette.accent.withValues(alpha: 0.07)
-      ..strokeWidth = 1;
-    for (double x = 0; x <= size.width; x += _step) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
-    }
-    for (double y = 0; y <= size.height; y += _step) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-    }
-
-    // A soft band that sweeps from top to bottom.
-    final bandTop = size.height * animation.value - 40;
-    final band = Rect.fromLTWH(0, bandTop, size.width, 80);
-    final bandPaint = Paint()
-      ..shader = LinearGradient(
-        colors: [
-          palette.accent.withValues(alpha: 0),
-          palette.accent.withValues(alpha: 0.16),
-          palette.accent.withValues(alpha: 0),
-        ],
-      ).createShader(band);
-    canvas.drawRect(band, bandPaint);
-
-    // Fine scan lines over everything.
-    final lines = Paint()..color = Colors.black.withValues(alpha: 0.18);
-    for (double y = 0; y < size.height; y += 4) {
-      canvas.drawRect(Rect.fromLTWH(0, y, size.width, 1), lines);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _HackerPainter oldDelegate) => oldDelegate.palette != palette;
 }
 
 /// Rounded panel used for forms and cards.

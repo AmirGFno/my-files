@@ -168,7 +168,8 @@ jobs:
           # Production dependencies only (no test code, no dev tooling).
           (cd ../server && npm ci --omit=dev)
           # Drop docs, sourcemaps and test folders from the dependencies.
-          find ../server/node_modules -type f \( -iname '*.md' -o -iname 'LICENSE*' -o -iname '*.map' -o -iname '*.markdown' \) -delete
+          # LICENSE/NOTICE files are kept: MIT-style licenses require their notices to ship.
+          find ../server/node_modules -type f \( -iname '*.md' -o -iname '*.map' -o -iname '*.markdown' \) ! -iname 'LICENSE*' ! -iname 'NOTICE*' ! -iname 'COPYING*' -delete
           find ../server/node_modules -type d \( -name test -o -name tests -o -name .github \) -prune -exec rm -rf {} +
           rm -rf "$RELEASE/server"
           mkdir -p "$RELEASE/server"

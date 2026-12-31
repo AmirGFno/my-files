@@ -110,6 +110,7 @@ class _ConfigScreenState extends State<ConfigScreen> {
                         segments: [
                           ButtonSegment(value: 'hacker', label: Text(S.t('themeHacker')), icon: const Icon(Icons.terminal)),
                           ButtonSegment(value: 'clean', label: Text(S.t('themeClean')), icon: const Icon(Icons.wb_sunny_outlined)),
+                          ButtonSegment(value: 'purple', label: Text(S.t('themePurple')), icon: const Icon(Icons.auto_awesome)),
                         ],
                         selected: {app.theme},
                         onSelectionChanged: (selection) {
@@ -136,7 +137,7 @@ class _ConfigScreenState extends State<ConfigScreen> {
                         label: S.t('chatBackgroundLabel'),
                         value: app.chatBackground,
                         options: {
-                          for (final id in app.isHacker ? kHackerBackgrounds : kCleanBackgrounds)
+                          for (final id in backgroundsFor(app.theme))
                             id: S.t('bg_$id'),
                         },
                         palette: p,
