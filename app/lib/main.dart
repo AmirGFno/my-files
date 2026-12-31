@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
-import 'screens/connect_screen.dart';
+import 'app/app_controller.dart';
+import 'i18n/strings.dart';
+import 'screens/config_screen.dart';
+import 'screens/connecting_screen.dart';
 import 'screens/rooms_screen.dart';
-import 'services/ws_service.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const LocalChatApp());
 }
 
@@ -16,36 +20,74 @@ class LocalChatApp extends StatefulWidget {
 }
 
 class _LocalChatAppState extends State<LocalChatApp> {
-  // One connection for the whole app; it is shared by all screens.
-  final WsService _service = WsService();
+  final AppController _controller = AppController();
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.init();
+  }
 
   @override
   void dispose() {
-    _service.disconnect();
-    _service.status.dispose();
+    _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'چت محلی',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
-        useMaterial3: true,
-      ),
-      // The UI copy is Persian, so lay everything out right-to-left.
-      builder: (context, child) =>
-          Directionality(textDirection: TextDirection.rtl, child: child!),
-      // Show the connect screen until a connection is established; when the
-      // connection drops, the app falls back to it automatically.
-      home: ValueListenableBuilder<ConnStatus>(
-        valueListenable: _service.status,
-        builder: (context, status, _) => status == ConnStatus.connected
-            ? RoomsScreen(service: _service)
-            : ConnectScreen(service: _service),
+    return AppScope(
+      controller: _controller,
+      child: ListenableBuilder(
+        listenable: _controller,
+        builder: (context, _) {
+          final c = _controller;
+          return MaterialApp(
+            title: S.t('appTitle'),
+            debugShowCheckedModeBanner: false,
+            theme: c.palette.toThemeData(),
+            // Smoothly animate theme switches.
+            builder: (context, child) => AnimatedTheme(
+              data: Theme.of(context),
+              child: child ?? const SizedBox.shrink(),
+            ),
+            // The locale also sets text direction: Persian is RTL, English LTR.
+            locale: Locale(c.language),
+            supportedLocales: const [Locale('fa'), Locale('en')],
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: const RootGate(),
+          );
+        },
       ),
     );
   }
 }
+
+/// Picks the first screen from the connection state:
+/// - loading: splash
+/// - connected: rooms
+/// - never connected (no saved host): first-run setup form
+/// - otherwise: connecting / retry screen
+class RootGate extends StatelessWidget {
+  const RootGate({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    if (app.phase == Phase.loading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (app.phase == Phase.connected) {
+      return const RoomsScreen();
+    }
+    if (app.host == null) {
+      return const ConfigScreen(isSetup: true);
+    }
+    return const ConnectingScreen();
+  }
+}
+

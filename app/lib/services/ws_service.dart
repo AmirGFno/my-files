@@ -4,13 +4,15 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../i18n/strings.dart';
+
 /// Connection state of the chat host.
 enum ConnStatus { disconnected, connecting, connected }
 
-/// Thin wrapper around a WebSocket connection to the chat host.
+/// Thin wrapper around one WebSocket connection to the chat host.
 ///
-/// Incoming JSON messages are published on [messages]. Nothing is persisted
-/// here: rooms and messages live only in memory for the app's lifetime.
+/// Every server message is decoded from JSON and published on [messages].
+/// Nothing is persisted here.
 class WsService {
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _subscription;
@@ -20,19 +22,18 @@ class WsService {
   /// Current connection status (listen for UI updates).
   final ValueNotifier<ConnStatus> status = ValueNotifier(ConnStatus.disconnected);
 
-  /// Human-readable reason for the last disconnect or failed connection.
+  /// Human-readable reason for the last failure. Kept after disconnect.
   String? lastError;
 
-  /// The clientId assigned by the server after a successful join.
+  /// The clientId the server assigned for this connection.
   String? clientId;
 
-  /// Every server message, decoded from JSON.
   Stream<Map<String, dynamic>> get messages => _controller.stream;
 
   bool get isConnected => status.value == ConnStatus.connected;
 
-  /// Connects to [url] and joins with [name]. Throws on failure.
-  Future<void> connect(String url, String name) async {
+  /// Connects to [url], joins with [name] and [publicKey]. Throws on failure.
+  Future<void> connect(String url, String name, String publicKey) async {
     await disconnect();
     lastError = null;
     status.value = ConnStatus.connecting;
@@ -45,18 +46,17 @@ class WsService {
 
       _subscription = channel.stream.listen(
         (data) => _onData(data, welcome),
-        onError: (Object error) => _onLost('Connection error: $error', welcome),
-        onDone: () => _onLost('Connection closed', welcome),
+        onError: (Object error) => _onLost(_describe(error), welcome),
+        onDone: () => _onLost(S.t('connectionLost'), welcome),
         cancelOnError: true,
       );
 
-      channel.sink.add(jsonEncode({'type': 'join', 'name': name}));
+      channel.sink.add(jsonEncode({'type': 'join', 'name': name, 'publicKey': publicKey}));
       await welcome.future.timeout(const Duration(seconds: 8));
       status.value = ConnStatus.connected;
     } catch (e) {
-      await disconnect();
       lastError = _describe(e);
-      status.value = ConnStatus.disconnected;
+      await disconnect();
       rethrow;
     }
   }
@@ -71,8 +71,10 @@ class WsService {
     if (msg['type'] == 'welcome') {
       clientId = msg['clientId'] as String?;
       if (!welcome.isCompleted) welcome.complete();
-    } else if (msg['type'] == 'error' && !welcome.isCompleted) {
-      welcome.completeError(msg['message']?.toString() ?? 'Join failed');
+      return;
+    }
+    if (msg['type'] == 'error' && !welcome.isCompleted) {
+      welcome.completeError(msg['message']?.toString() ?? S.t('connectFailed'));
       return;
     }
     _controller.add(msg);
@@ -83,13 +85,13 @@ class WsService {
       welcome.completeError(reason);
       return;
     }
-    if (status.value == ConnStatus.disconnected) return;
+    if (status.value != ConnStatus.connected) return;
     lastError = reason;
     _cleanup();
     status.value = ConnStatus.disconnected;
   }
 
-  /// Sends a JSON message to the server. No-op when not connected.
+  /// Sends a JSON message. No-op when not connected.
   void send(Map<String, dynamic> payload) {
     final channel = _channel;
     if (channel == null || !isConnected) return;
@@ -102,8 +104,10 @@ class WsService {
     _cleanup();
     if (channel != null) {
       try {
-        await channel.sink.close();
-      } catch (_) {}
+        await channel.sink.close().timeout(const Duration(seconds: 2));
+      } catch (_) {
+        // Closing is best effort.
+      }
     }
     status.value = ConnStatus.disconnected;
   }
@@ -116,8 +120,8 @@ class WsService {
   }
 
   String _describe(Object e) {
-    if (e is TimeoutException) return 'Host did not respond (check address and network)';
+    if (e is TimeoutException) return S.t('hostTimeout');
     if (e is String) return e;
-    return 'Could not connect: $e';
+    return '${S.t('connectFailed')} ($e)';
   }
 }

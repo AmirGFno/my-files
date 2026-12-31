@@ -2,110 +2,79 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../models/chat_message.dart';
-import '../services/ws_service.dart';
+import '../app/app_controller.dart';
+import '../i18n/strings.dart';
+import '../models/chat_item.dart';
+import '../services/room_controller.dart';
+import '../theme/palette.dart';
+import '../widgets/app_background.dart';
+import '../widgets/status_dot.dart';
 
-/// Live chat inside one room. History is whatever the host keeps in memory.
+/// Live, end-to-end encrypted chat inside one room.
 class ChatScreen extends StatefulWidget {
-  final WsService service;
+  const ChatScreen({super.key, required this.roomId, required this.roomName});
+
   final String roomId;
   final String roomName;
-
-  const ChatScreen({
-    super.key,
-    required this.service,
-    required this.roomId,
-    required this.roomName,
-  });
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final List<ChatMessage> _messages = [];
-  final _inputController = TextEditingController();
-  final _scrollController = ScrollController();
-  StreamSubscription<Map<String, dynamic>>? _sub;
-  bool _joined = false;
-  bool _leaving = false;
-
-  WsService get _service => widget.service;
+  late final RoomController _room;
+  late final StreamSubscription<RoomEvent> _eventSub;
+  final TextEditingController _input = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+  bool _popped = false;
 
   @override
   void initState() {
     super.initState();
-    _sub = _service.messages.listen(_onMessage);
-    _service.status.addListener(_onStatusChanged);
-    _service.send({'type': 'join_room', 'roomId': widget.roomId});
+    final app = AppScope.read(context);
+    _room = RoomController(ws: app.ws, crypto: app.crypto, roomId: widget.roomId);
+    _room.addListener(_onRoomChanged);
+    _eventSub = _room.events.listen(_onEvent);
   }
 
   @override
   void dispose() {
-    _service.status.removeListener(_onStatusChanged);
-    _sub?.cancel();
-    _inputController.dispose();
-    _scrollController.dispose();
+    _room.removeListener(_onRoomChanged);
+    _eventSub.cancel();
+    // Leaving the screen leaves the room and drops the room key from memory.
+    _room.leave();
+    _room.dispose();
+    _input.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
-  bool get _isCurrentRoute => ModalRoute.of(context)?.isCurrent ?? false;
-
-  void _onStatusChanged() {
-    // Connection lost: the root screen has already switched to the connect
-    // screen, so close this room too.
-    if (!_service.isConnected && mounted) {
-      Navigator.of(context).popUntil((route) => route.isFirst);
-    }
+  void _onRoomChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _scrollToEnd();
   }
 
-  void _onMessage(Map<String, dynamic> msg) {
-    if (!mounted || _leaving) return;
-    switch (msg['type']) {
-      case 'room_joined':
-        if (msg['roomId'] != widget.roomId) return;
-        _joined = true;
-        setState(() {
-          _messages
-            ..clear()
-            ..addAll(
-              (msg['history'] as List)
-                  .map((m) => ChatMessage.fromJson(Map<String, dynamic>.from(m as Map))),
-            );
-        });
-        _scrollToBottom();
-        break;
-      case 'message':
-        if (msg['roomId'] != widget.roomId) return;
-        setState(() => _messages.add(ChatMessage.fromJson(msg)));
-        _scrollToBottom();
-        break;
-      case 'room_deleted':
-        if (msg['roomId'] != widget.roomId || !_isCurrentRoute) return;
-        _showSnack('این روم بسته شد.');
-        Navigator.of(context).pop();
-        break;
-      case 'error':
-        if (!_isCurrentRoute) return;
-        _showSnack(msg['message']?.toString() ?? 'خطا');
-        // If we could not even join, there is nothing to show here.
-        if (!_joined) Navigator.of(context).pop();
-        break;
-    }
-  }
-
-  void _showSnack(String text) {
+  void _onEvent(RoomEvent event) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+      ..showSnackBar(SnackBar(content: Text(event.message)));
+    if (event.roomClosed) _pop();
   }
 
-  void _scrollToBottom() {
+  void _pop() {
+    if (_popped) return;
+    _popped = true;
+    Navigator.of(context).maybePop();
+  }
+
+  void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 200),
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
           curve: Curves.easeOut,
         );
       }
@@ -113,86 +82,83 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _send() {
-    final text = _inputController.text.trim();
-    if (text.isEmpty || !_joined) return;
-    _service.send({'type': 'message', 'roomId': widget.roomId, 'text': text});
-    _inputController.clear();
+    final text = _input.text.trim();
+    if (text.isEmpty || !_room.canSend) return;
+    _input.clear();
+    _room.send(text);
   }
 
-  /// Tells the host we left, then returns to the room list.
-  void _leave() {
-    if (_leaving) return;
-    _leaving = true;
-    if (_joined) {
-      _service.send({'type': 'leave_room', 'roomId': widget.roomId});
-    }
-    Navigator.of(context).pop();
-  }
+  Color _keyColor(Palette p) => switch (_room.keyState) {
+        KeyState.exchanging => p.accentSoft,
+        KeyState.ready => p.accent,
+        KeyState.failed => p.danger,
+      };
+
+  String _keyText() => switch (_room.keyState) {
+        KeyState.exchanging => S.t('keyExchanging'),
+        KeyState.ready => S.t('keyReady'),
+        KeyState.failed => S.t('keyFailed'),
+      };
 
   @override
   Widget build(BuildContext context) {
-    final myId = _service.clientId;
-    final scheme = Theme.of(context).colorScheme;
+    final app = AppScope.of(context);
+    final p = app.palette;
 
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _leave();
-      },
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(widget.roomName),
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_forward),
-            tooltip: 'بازگشت',
-            onPressed: _leave,
-          ),
+    // The connection dropped while we were in the room: go back.
+    if (app.phase != Phase.connected) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _pop());
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.roomName),
+            Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    _keyText(),
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: _keyColor(p)),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Icon(Icons.lock_outline, size: 12, color: _keyColor(p)),
+                const SizedBox(width: 8),
+                Text(
+                  S.t('members', {'n': '${_room.members.length}'}),
+                  style: TextStyle(fontSize: 12, color: p.textMuted),
+                ),
+              ],
+            ),
+          ],
         ),
-        body: Column(
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 16, left: 8),
+            child: Center(child: StatusDot(color: _keyColor(p))),
+          ),
+        ],
+      ),
+      body: AppBackground(
+        child: Column(
           children: [
             Expanded(
-              child: _messages.isEmpty
-                  ? const Center(child: Text('هنوز پیامی نیست.'))
+              child: _room.messages.isEmpty
+                  ? Center(child: Text(S.t('noMessages'), style: TextStyle(color: p.textMuted)))
                   : ListView.builder(
-                      controller: _scrollController,
+                      controller: _scroll,
                       padding: const EdgeInsets.all(12),
-                      itemCount: _messages.length,
+                      itemCount: _room.messages.length,
                       itemBuilder: (context, i) {
-                        final m = _messages[i];
-                        final mine = m.senderId == myId;
-                        return Align(
-                          alignment:
-                              mine ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
-                          child: Container(
-                            margin: const EdgeInsets.symmetric(vertical: 4),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            constraints: BoxConstraints(
-                              maxWidth: MediaQuery.sizeOf(context).width * 0.75,
-                            ),
-                            decoration: BoxDecoration(
-                              color: mine ? scheme.primaryContainer : scheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  mine ? 'شما' : m.senderName,
-                                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(m.text),
-                                const SizedBox(height: 2),
-                                Text(
-                                  m.timeLabel,
-                                  style: Theme.of(context).textTheme.labelSmall,
-                                ),
-                              ],
-                            ),
-                          ),
+                        final item = _room.messages[i];
+                        return _Bubble(
+                          item: item,
+                          mine: item.senderId == _room.selfId,
+                          palette: p,
                         );
                       },
                     ),
@@ -205,23 +171,21 @@ class _ChatScreenState extends State<ChatScreen> {
                   children: [
                     Expanded(
                       child: TextField(
-                        controller: _inputController,
+                        controller: _input,
+                        enabled: _room.canSend,
                         minLines: 1,
                         maxLines: 4,
                         maxLength: 1000,
+                        counterText: '',
                         textInputAction: TextInputAction.send,
                         onSubmitted: (_) => _send(),
-                        decoration: const InputDecoration(
-                          hintText: 'پیام خود را بنویسید...',
-                          counterText: '',
-                          border: OutlineInputBorder(),
-                        ),
+                        decoration: InputDecoration(hintText: S.t('typeMessage')),
                       ),
                     ),
                     const SizedBox(width: 8),
                     IconButton.filled(
-                      tooltip: 'ارسال',
-                      onPressed: _joined ? _send : null,
+                      tooltip: S.t('typeMessage'),
+                      onPressed: _room.canSend ? _send : null,
                       icon: const Icon(Icons.send),
                     ),
                   ],
@@ -231,6 +195,81 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// One message bubble with a short entrance animation.
+class _Bubble extends StatelessWidget {
+  const _Bubble({required this.item, required this.mine, required this.palette});
+
+  final ChatItem item;
+  final bool mine;
+  final Palette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+
+    final Widget body = switch (item.state) {
+      ItemState.ready => Text(item.text ?? ''),
+      ItemState.pending => Text(
+          S.t('waitingKey'),
+          style: TextStyle(color: p.textMuted, fontStyle: FontStyle.italic),
+        ),
+      ItemState.failed => Text(S.t('cannotDecrypt'), style: TextStyle(color: p.danger)),
+    };
+
+    final bubble = Align(
+      alignment: mine ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.75),
+        decoration: BoxDecoration(
+          color: mine ? p.bubbleMine : p.bubbleOther,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: mine ? p.accent.withValues(alpha: 0.4) : p.border),
+          boxShadow: p.dark ? [BoxShadow(color: p.glow, blurRadius: 8)] : null,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  mine ? S.t('you') : item.senderName,
+                  style: TextStyle(color: p.accent, fontWeight: FontWeight.bold, fontSize: 12),
+                ),
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: S.t('encrypted'),
+                  child: Icon(Icons.lock_outline, size: 12, color: p.textMuted),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            body,
+            const SizedBox(height: 2),
+            Text(item.timeLabel, style: TextStyle(color: p.textMuted, fontSize: 11)),
+          ],
+        ),
+      ),
+    );
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) {
+        return Opacity(
+          opacity: value,
+          child: Transform.translate(offset: Offset(0, 8 * (1 - value)), child: child),
+        );
+      },
+      child: bubble,
     );
   }
 }

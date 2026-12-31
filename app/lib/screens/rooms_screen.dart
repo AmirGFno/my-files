@@ -2,14 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../services/ws_service.dart';
+import '../app/app_controller.dart';
+import '../i18n/strings.dart';
+import '../widgets/app_background.dart';
 import 'chat_screen.dart';
+import 'config_screen.dart';
 
-/// Lists active rooms, lets the user create one, and opens a room.
+/// Lists active rooms and lets the user create one or open one.
 class RoomsScreen extends StatefulWidget {
-  final WsService service;
-
-  const RoomsScreen({super.key, required this.service});
+  const RoomsScreen({super.key});
 
   @override
   State<RoomsScreen> createState() => _RoomsScreenState();
@@ -18,13 +19,16 @@ class RoomsScreen extends StatefulWidget {
 class _RoomsScreenState extends State<RoomsScreen> {
   List<Map<String, dynamic>> _rooms = [];
   StreamSubscription<Map<String, dynamic>>? _sub;
-
-  WsService get _service => widget.service;
+  late final AppController _app;
+  bool _started = false;
 
   @override
-  void initState() {
-    super.initState();
-    _sub = _service.messages.listen(_onMessage);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    _app = AppScope.read(context);
+    _sub = _app.ws.messages.listen(_onMessage);
     _refresh();
   }
 
@@ -34,41 +38,28 @@ class _RoomsScreenState extends State<RoomsScreen> {
     super.dispose();
   }
 
-  void _refresh() => _service.send({'type': 'list_rooms'});
+  void _refresh() => _app.ws.send({'type': 'list_rooms'});
 
   void _onMessage(Map<String, dynamic> msg) {
+    if (!mounted) return;
     switch (msg['type']) {
       case 'rooms':
-        if (!mounted) return;
         setState(() {
-          _rooms = (msg['rooms'] as List)
-              .map((r) => Map<String, dynamic>.from(r as Map))
-              .toList();
+          _rooms = (msg['rooms'] as List).cast<Map<String, dynamic>>().toList();
         });
-        break;
       case 'room_deleted':
-        if (!mounted) return;
-        setState(() {
-          _rooms.removeWhere((r) => r['id'] == msg['roomId']);
-        });
-        break;
+        setState(() => _rooms.removeWhere((r) => r['id'] == msg['roomId']));
       case 'room_created':
-        {
-          // Only the creator receives this; open the new room right away.
-          final room = Map<String, dynamic>.from(msg['room'] as Map);
-          _openRoom(room['id'] as String, room['name'] as String);
-        }
-        break;
+        // Only the creator gets this reply, so open the new room right away.
+        final room = msg['room'] as Map<String, dynamic>;
+        _openRoom(room['id'] as String, room['name'] as String);
       case 'error':
-        // The chat screen handles its own errors; only show ours here.
-        if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
-          _showSnack(msg['message']?.toString() ?? 'خطا');
-        }
-        break;
+        _snack(msg['message']?.toString() ?? '');
     }
   }
 
-  void _showSnack(String text) {
+  void _snack(String text) {
+    if (text.isEmpty) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(text)));
@@ -77,97 +68,157 @@ class _RoomsScreenState extends State<RoomsScreen> {
   Future<void> _openRoom(String id, String name) async {
     if (!mounted) return;
     await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ChatScreen(service: _service, roomId: id, roomName: name),
-      ),
+      MaterialPageRoute<void>(builder: (_) => ChatScreen(roomId: id, roomName: name)),
     );
     // Member counts may have changed while we were inside.
-    _refresh();
+    if (mounted) _refresh();
   }
 
-  Future<void> _showCreateDialog() async {
-    final controller = TextEditingController();
+  Future<void> _createRoom() async {
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('ساخت روم جدید'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 50,
-          decoration: const InputDecoration(labelText: 'نام روم'),
-          onSubmitted: (v) => Navigator.pop(ctx, v),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('انصراف'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            child: const Text('ساخت'),
-          ),
-        ],
-      ),
+      builder: (_) => const _NewRoomDialog(),
     );
-    controller.dispose();
-
     final trimmed = name?.trim() ?? '';
     if (trimmed.isEmpty) return;
-    // The server replies with room_created, which opens the room.
-    _service.send({'type': 'create_room', 'name': trimmed});
+    // The server answers with room_created, which opens the room.
+    _app.ws.send({'type': 'create_room', 'name': trimmed});
   }
-
-  Future<void> _disconnect() => _service.disconnect();
 
   @override
   Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final p = app.palette;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('روم‌های فعال'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(S.t('roomsTitle')),
+            if (app.localAddress != null)
+              Text(
+                app.localAddress!,
+                textDirection: TextDirection.ltr,
+                style: TextStyle(fontSize: 12, color: p.textMuted),
+              ),
+          ],
+        ),
         actions: [
           IconButton(
-            tooltip: 'به‌روزرسانی',
+            tooltip: S.t('refresh'),
             icon: const Icon(Icons.refresh),
             onPressed: _refresh,
           ),
           IconButton(
-            tooltip: 'قطع اتصال',
+            tooltip: S.t('settings'),
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const ConfigScreen(isSetup: false)),
+              );
+            },
+          ),
+          IconButton(
+            tooltip: S.t('disconnect'),
             icon: const Icon(Icons.logout),
-            onPressed: _disconnect,
+            onPressed: app.disconnectByUser,
           ),
         ],
       ),
-      body: _rooms.isEmpty
-          ? const Center(
-              child: Text(
-                'روم فعالی وجود ندارد.\nیک روم جدید بسازید.',
-                textAlign: TextAlign.center,
-              ),
-            )
-          : RefreshIndicator(
-              onRefresh: () async => _refresh(),
-              child: ListView.separated(
-                itemCount: _rooms.length,
-                separatorBuilder: (_, __) => const Divider(height: 1),
-                itemBuilder: (context, i) {
-                  final room = _rooms[i];
-                  final count = room['memberCount'] as int? ?? 0;
-                  return ListTile(
-                    leading: const CircleAvatar(child: Icon(Icons.forum_outlined)),
-                    title: Text(room['name'] as String),
-                    subtitle: Text('$count عضو'),
-                    trailing: const Icon(Icons.chevron_left),
-                    onTap: () => _openRoom(room['id'] as String, room['name'] as String),
-                  );
-                },
-              ),
-            ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _showCreateDialog,
-        icon: const Icon(Icons.add),
-        label: const Text('ساخت روم جدید'),
+      body: AppBackground(
+        child: RefreshIndicator(
+          onRefresh: () async => _refresh(),
+          child: _rooms.isEmpty
+              ? ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  children: [
+                    const SizedBox(height: 160),
+                    Center(
+                      child: Text(
+                        S.t('noRooms'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: p.textMuted),
+                      ),
+                    ),
+                  ],
+                )
+              : ListView.builder(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+                  itemCount: _rooms.length,
+                  itemBuilder: (context, i) {
+                    final room = _rooms[i];
+                    final count = room['memberCount'] as int? ?? 0;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Panel(
+                        padding: EdgeInsets.zero,
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                          leading: CircleAvatar(
+                            backgroundColor: p.accent.withValues(alpha: 0.15),
+                            child: Icon(Icons.forum_outlined, color: p.accent),
+                          ),
+                          title: Text(room['name'] as String, style: const TextStyle(fontWeight: FontWeight.w600)),
+                          subtitle: Text(S.t('members', {'n': '$count'})),
+                          trailing: Icon(Icons.chevron_left, color: p.textMuted),
+                          onTap: () => _openRoom(room['id'] as String, room['name'] as String),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
       ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _createRoom,
+        icon: const Icon(Icons.add),
+        label: Text(S.t('createRoom')),
+      ),
+    );
+  }
+}
+
+/// Dialog that asks for a room name. It owns its controller so the controller
+/// is not disposed while the dialog is still animating out.
+class _NewRoomDialog extends StatefulWidget {
+  const _NewRoomDialog();
+
+  @override
+  State<_NewRoomDialog> createState() => _NewRoomDialogState();
+}
+
+class _NewRoomDialogState extends State<_NewRoomDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(S.t('createRoom')),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: 50,
+        decoration: InputDecoration(labelText: S.t('roomNameLabel')),
+        onSubmitted: (v) => Navigator.pop(context, v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(S.t('cancel')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: Text(S.t('create')),
+        ),
+      ],
     );
   }
 }

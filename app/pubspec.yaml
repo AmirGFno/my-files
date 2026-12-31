@@ -1,7 +1,7 @@
 name: local_chat
-description: Local network chat client that connects to a WebSocket host (in-memory only).
+description: Local network end-to-end encrypted chat client for a WebSocket host.
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.13.0
@@ -9,8 +9,13 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   web_socket_channel: ^3.0.0
   shared_preferences: ^2.3.0
+  flutter_secure_storage: ^9.2.2
+  cryptography: ^2.7.0
+  path: ^1.9.0
 
 dev_dependencies:
   flutter_test:
@@ -19,3 +24,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf
+        - asset: assets/fonts/JetBrainsMono-Bold.ttf
+          weight: 700
