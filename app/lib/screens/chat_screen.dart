@@ -47,7 +47,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     final app = AppScope.read(context);
-    _room = RoomController(ws: app.ws, crypto: app.crypto, roomId: widget.roomId);
+    _room = RoomController(ws: app.ws, crypto: app.crypto, store: app.store, roomId: widget.roomId);
     _room.addListener(_onRoomChanged);
     _eventSub = _room.events.listen(_onEvent);
     _scroll.addListener(_onScroll);
@@ -81,8 +81,44 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _onEvent(RoomEvent event) {
     if (!mounted) return;
+    if (event.historyPrompt) {
+      _askHistory();
+      return;
+    }
     _snack(event.message);
     if (event.roomClosed) _pop();
+  }
+
+  /// Shown when this device is missing older messages the host still holds.
+  Future<void> _askHistory() async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(S.t('historyPromptBody')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.t('historyNo'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.t('historyYes'))),
+        ],
+      ),
+    );
+    if (!mounted || yes != true) return;
+    if (!_room.requestHistory()) _snack(S.t('historyUnavailable'));
+  }
+
+  Future<void> _confirmClearHistory() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(S.t('clearLocalHistoryConfirm')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.t('cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.t('clearLocalHistory'))),
+        ],
+      ),
+    );
+    if (!mounted || ok != true) return;
+    await _room.clearLocalHistory();
+    _snack(S.t('historyCleared'));
   }
 
   void _snack(String text) {
@@ -704,6 +740,10 @@ class _ChatScreenState extends State<ChatScreen> {
               switch (action) {
                 case 'info':
                   _showMembers();
+                case 'history':
+                  if (!_room.requestHistory()) _snack(S.t('historyUnavailable'));
+                case 'clearHistory':
+                  _confirmClearHistory();
                 case 'rename':
                   _renameRoom();
                 case 'delete':
@@ -712,6 +752,8 @@ class _ChatScreenState extends State<ChatScreen> {
             },
             itemBuilder: (_) => [
               PopupMenuItem(value: 'info', child: Text(S.t('menuRoomInfo'))),
+              PopupMenuItem(value: 'history', child: Text(S.t('requestHistory'))),
+              PopupMenuItem(value: 'clearHistory', child: Text(S.t('clearLocalHistory'))),
               if (_room.canManage) PopupMenuItem(value: 'rename', child: Text(S.t('renameRoom'))),
               if (_room.canManage) PopupMenuItem(value: 'delete', child: Text(S.t('deleteRoom'))),
             ],
@@ -751,6 +793,9 @@ class _ChatScreenState extends State<ChatScreen> {
                               onMenu: (pos) => _showMenu(item, pos),
                               onQuoteTap: _jumpTo,
                               onOpenFile: _openFileFromBubble,
+                              onRetryKey: () {
+                                if (!_room.requestKeyAgain()) _snack(S.t('keyNoOneOnline'));
+                              },
                             ),
                           );
                         },
@@ -967,6 +1012,7 @@ class _Bubble extends StatelessWidget {
     required this.onMenu,
     required this.onQuoteTap,
     required this.onOpenFile,
+    required this.onRetryKey,
   });
 
   final ChatItem item;
@@ -975,6 +1021,7 @@ class _Bubble extends StatelessWidget {
   final void Function(Offset globalPosition) onMenu;
   final void Function(String id) onQuoteTap;
   final void Function(FileRef file) onOpenFile;
+  final void Function() onRetryKey;
 
   @override
   Widget build(BuildContext context) {
@@ -986,7 +1033,14 @@ class _Bubble extends StatelessWidget {
           S.t('waitingKey'),
           style: TextStyle(color: p.textMuted, fontStyle: FontStyle.italic),
         ),
-      ItemState.failed => Text(S.t('cannotDecrypt'), style: TextStyle(color: p.danger)),
+      ItemState.failed => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(S.t('needOldKey'), style: TextStyle(color: p.danger)),
+            TextButton(onPressed: onRetryKey, child: Text(S.t('requestKeyAgain'))),
+          ],
+        ),
       ItemState.ready when file != null => _FileBody(
           file: file,
           palette: p,

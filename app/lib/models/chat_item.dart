@@ -67,6 +67,17 @@ class ChatItem {
     );
   }
 
+  /// The encrypted record as saved on this device (no plain text).
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'senderId': senderId,
+        'senderName': senderName,
+        'timestamp': timestamp,
+        'iv': iv,
+        'ciphertext': ciphertext,
+        'mac': mac,
+      };
+
   final String id;
   final String senderId;
   final String senderName;

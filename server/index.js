@@ -20,6 +20,9 @@ const MAX_CIPHERTEXT_LENGTH = 19000000; // base64 characters
 // characters. A few 10 MB files fill it, and the oldest go first.
 const MAX_ROOM_CIPHERTEXT_CHARS = 64000000;
 const MAX_WS_PAYLOAD_BYTES = 32 * 1024 * 1024;
+// A history chunk is a batch of saved records. The client keeps batches small,
+// except that one large file record may fill a chunk on its own.
+const MAX_HISTORY_CHUNK_CHARS = MAX_CIPHERTEXT_LENGTH + 1024 * 1024;
 const MAX_WRAPPED_KEY_LENGTH = 256; // base64 characters
 const X25519_KEY_BYTES = 32;
 const AES_GCM_IV_BYTES = 12;
@@ -446,9 +449,25 @@ function createChatServer({
           if (!target || !room.members.has(data.toId)) {
             return sendError(ws, 'History target is not in this room');
           }
-          if (data.type === 'history_chunk' && (typeof data.ciphertext !== 'string' ||
-              data.ciphertext.length > MAX_CIPHERTEXT_LENGTH)) {
-            return sendError(ws, 'History chunk too large or malformed');
+          if (data.type === 'history_chunk') {
+            // A chunk carries saved records: { id, senderId, ..., ciphertext, iv, mac }.
+            // Each record is checked here, but the content stays encrypted.
+            if (!Array.isArray(data.records)) {
+              return sendError(ws, 'History chunk is malformed');
+            }
+            let total = 0;
+            for (const record of data.records) {
+              if (!record || typeof record.ciphertext !== 'string') {
+                return sendError(ws, 'History chunk is malformed');
+              }
+              if (record.ciphertext.length > MAX_CIPHERTEXT_LENGTH) {
+                return sendError(ws, 'History record too large');
+              }
+              total += record.ciphertext.length;
+            }
+            if (total > MAX_HISTORY_CHUNK_CHARS) {
+              return sendError(ws, 'History chunk too large');
+            }
           }
           return send(target.ws, { ...data, fromId: clientId, toId: undefined });
         }
