@@ -657,9 +657,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _openLightbox(FileRef file) {
+    final p = AppScope.read(context).palette;
     showDialog<void>(
       context: context,
-      barrierColor: Colors.black87,
+      barrierColor: p.scrim,
       builder: (ctx) => Dialog(
         backgroundColor: Colors.transparent,
         insetPadding: const EdgeInsets.all(12),
@@ -674,7 +675,7 @@ class _ChatScreenState extends State<ChatScreen> {
               top: 0,
               end: 0,
               child: IconButton(
-                icon: const Icon(Icons.close, color: Colors.white),
+                icon: Icon(Icons.close, color: p.onScrim),
                 onPressed: () => Navigator.pop(ctx),
               ),
             ),

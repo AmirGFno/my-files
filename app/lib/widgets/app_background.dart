@@ -34,7 +34,7 @@ class Panel extends StatelessWidget {
         color: p.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: p.border),
-        boxShadow: p.dark ? [BoxShadow(color: p.glow, blurRadius: 18)] : const [BoxShadow(color: Color(0x14000000), blurRadius: 12, offset: Offset(0, 4))],
+        boxShadow: p.dark ? [BoxShadow(color: p.glow, blurRadius: 18)] : [BoxShadow(color: p.glow.withValues(alpha: 0.08), blurRadius: 12, offset: const Offset(0, 4))],
       ),
       child: child,
     );

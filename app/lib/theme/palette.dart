@@ -39,6 +39,8 @@ class Palette {
     danger: Color(0xFFFF4D4D),
     onAccent: Color(0xFF002A0C),
     glow: Color(0x6600FF41),
+    scrim: Color(0xCC000000),
+    onScrim: Color(0xFFFFFFFF),
   );
 
   /// Light, professional look with blue accents.
@@ -58,6 +60,8 @@ class Palette {
     danger: Color(0xFFDC2626),
     onAccent: Color(0xFFFFFFFF),
     glow: Color(0x332563EB),
+    scrim: Color(0x8A0F172A),
+    onScrim: Color(0xFFFFFFFF),
   );
 
   final bool dark;
@@ -94,6 +98,8 @@ class Palette {
     danger: Color(0xFFE11D48),
     onAccent: Color(0xFFFFFFFF),
     glow: Color(0x55DB5C9B),
+    scrim: Color(0x8A4A1D3F),
+    onScrim: Color(0xFFFFFFFF),
   );
 
   /// Plain dark theme in black and white: no colour, high contrast.
@@ -113,6 +119,8 @@ class Palette {
     danger: Color(0xFFFF5252),
     onAccent: Color(0xFF000000),
     glow: Color(0x33FFFFFF),
+    scrim: Color(0xD9000000),
+    onScrim: Color(0xFFFFFFFF),
   );
 
   static Palette of(String theme) {

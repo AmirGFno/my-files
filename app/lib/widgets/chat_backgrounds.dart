@@ -200,7 +200,7 @@ class _ChatBackgroundPainter extends CustomPainter {
           palette.accent.withValues(alpha: 0),
         ]).createShader(band),
     );
-    final lines = Paint()..color = Colors.black.withValues(alpha: 0.18);
+    final lines = Paint()..color = palette.border.withValues(alpha: 0.5);
     for (double y = 0; y < size.height; y += 4) {
       canvas.drawRect(Rect.fromLTWH(0, y, size.width, 1), lines);
     }
