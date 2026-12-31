@@ -22,7 +22,6 @@ class ConnectingScreen extends StatelessWidget {
       appBar: AppBar(
         flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
         title: Text(S.t('appTitle')),
-        flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
       ),
       body: AppBackground(
         child: SafeArea(
