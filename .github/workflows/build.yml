@@ -83,13 +83,34 @@ jobs:
           exit $code
 
       - name: Build release APK
-        run: flutter build apk --release
+        shell: bash
+        run: |
+          set +e
+          flutter build apk --release > build.log 2>&1
+          code=$?
+          cat build.log
+
+          # Gradle failures are long. Put the "What went wrong" block and the
+          # Kotlin/Java compiler errors on the job as annotations.
+          python3 - build.log <<'PY'
+          import sys
+          lines = open(sys.argv[1], encoding='utf-8', errors='replace').read().splitlines()
+          out = []
+          for i, line in enumerate(lines):
+              if 'What went wrong' in line or line.startswith('e: ') or 'FAILURE:' in line:
+                  out.append('\n'.join(lines[i:i + 12]))
+          if out:
+              msg = '\n---\n'.join(out)[:3500].replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+              print(f'::error title=Android build failed::{msg}')
+          PY
+          exit $code
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
           path: app/build/app/outputs/flutter-apk/app-release.apk
+
 
   windows:
     name: Windows release

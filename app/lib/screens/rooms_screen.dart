@@ -50,6 +50,12 @@ class _RoomsScreenState extends State<RoomsScreen> {
         });
       case 'room_deleted':
         setState(() => _rooms.removeWhere((r) => r['id'] == msg['roomId']));
+      case 'room_renamed':
+        setState(() {
+          for (final r in _rooms) {
+            if (r['id'] == msg['roomId']) r['name'] = msg['name'];
+          }
+        });
       case 'room_created':
         // Only the creator gets this reply, so open the new room right away.
         final room = msg['room'] as Map<String, dynamic>;
@@ -82,7 +88,8 @@ class _RoomsScreenState extends State<RoomsScreen> {
     );
     final trimmed = name?.trim() ?? '';
     if (trimmed.isEmpty) return;
-    // The server answers with room_created, which opens the room.
+    // The server answers with room_created (which also carries the owner
+    // token, stored by WsService), and that opens the room.
     _app.ws.send({'type': 'create_room', 'name': trimmed});
   }
 

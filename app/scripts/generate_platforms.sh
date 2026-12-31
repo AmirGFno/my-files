@@ -31,6 +31,13 @@ for platform in "${PLATFORMS[@]}"; do
 done
 
 if [ -d android ]; then
+  # AGP 9 ships Kotlin built in. Some plugins (file_picker, flutter_secure_storage)
+  # still apply the Kotlin Android plugin themselves, and AGP 9 refuses that
+  # unless this opt-out is set. Harmless on AGP versions that ignore it.
+  if ! grep -q "android.builtInKotlin" android/gradle.properties 2>/dev/null; then
+    echo "android.builtInKotlin=false" >> android/gradle.properties
+  fi
+
   echo "[generate_platforms] Patching android/app/src/main/AndroidManifest.xml ..."
   python3 - <<'PY'
 import pathlib

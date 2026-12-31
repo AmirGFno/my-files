@@ -131,7 +131,7 @@ test('join_room returns members with public keys, keyHolderId and member_joined'
   send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
   const joinedA = await next(a.ws, 'room_joined');
   assert.equal(joinedA.keyHolderId, null);
-  assert.deepEqual(joinedA.members, [{ clientId: a.clientId, name: 'Ali', publicKey: a.publicKey }]);
+  assert.deepEqual(joinedA.members, [{ clientId: a.clientId, name: 'Ali', publicKey: a.publicKey, isOwner: true }]);
   assert.deepEqual(joinedA.history, []);
 
   const b = await joinAs('Sara');
@@ -239,7 +239,7 @@ test('plaintext, malformed envelopes and non-members are rejected', async () => 
   [a, outsider].forEach((x) => x.ws.close());
 });
 
-test('room is deleted only after the last member leaves; member_left is sent', async () => {
+test('an emptied room is kept in memory and stays in the room list (memberCount 0)', async () => {
   const a = await joinAs('Ali');
   const roomId = await createRoom(a);
   send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
@@ -255,17 +255,19 @@ test('room is deleted only after the last member leaves; member_left is sent', a
   assert.equal(left.clientId, b.clientId);
 
   send(a.ws, { type: 'leave_room', roomId });
-  await next(a.ws, 'room_deleted', (m) => m.roomId === roomId);
+  await expectNone(a.ws, 'room_deleted');
 
   const watcher = await joinAs('Watcher');
   send(watcher.ws, { type: 'list_rooms' });
   const list = await next(watcher.ws, 'rooms');
-  assert.equal(list.rooms.some((r) => r.id === roomId), false);
+  const room = list.rooms.find((r) => r.id === roomId);
+  assert.ok(room, 'empty room is still listed');
+  assert.equal(room.memberCount, 0);
 
   [a, b, watcher].forEach((x) => x.ws.close());
 });
 
-test('disconnect removes the member and deletes an empty room', async () => {
+test('disconnect removes the member but keeps an empty room', async () => {
   const a = await joinAs('Solo');
   const roomId = await createRoom(a, 'tmp');
   send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
@@ -273,7 +275,14 @@ test('disconnect removes the member and deletes an empty room', async () => {
 
   const watcher = await joinAs('Watcher');
   a.ws.close();
-  await next(watcher.ws, 'room_deleted', (m) => m.roomId === roomId);
+  await new Promise((r) => setTimeout(r, 100));
+  await expectNone(watcher.ws, 'room_deleted');
+
+  send(watcher.ws, { type: 'list_rooms' });
+  const list = await next(watcher.ws, 'rooms');
+  const room = list.rooms.find((r) => r.id === roomId);
+  assert.ok(room);
+  assert.equal(room.memberCount, 0);
   watcher.ws.close();
 });
 
@@ -307,9 +316,11 @@ test('create_room makes the creator the first member with a usable count', async
   send(a.ws, { type: 'create_room', name: 'solo' });
   const created = await next(a.ws, 'room_created');
   assert.equal(created.room.memberCount, 1);
-  send(a.ws, { type: 'join_room', roomId: created.room.id, publicKey: a.publicKey });
+  assert.equal(created.room.ownerId, a.clientId, 'creator is registered as the owner');
+  send(a.ws, { type: 'join_room', roomId: created.room.id, publicKey: a.publicKey, ownerToken: created.ownerToken });
   const joined = await next(a.ws, 'room_joined');
   assert.equal(joined.members.length, 1);
+  assert.equal(joined.isOwner, true);
   assert.equal(joined.keyHolderId, null, 'creator creates the room key');
   a.ws.close();
 });
@@ -336,7 +347,7 @@ test('welcome carries the protocol version', async () => {
   const ws = await connect();
   send(ws, { type: 'join', name: 'Ver', publicKey: publicKey() });
   const welcome = await next(ws, 'welcome');
-  assert.equal(welcome.protocol, 2);
+  assert.equal(welcome.protocol, 3);
   ws.close();
 });
 
@@ -361,4 +372,122 @@ test('a file-sized encrypted envelope (about 1 MB) is relayed; anything larger i
   assert.match((await next(a.ws, 'error')).message, /Invalid encrypted message/);
   a.ws.close();
   b.ws.close();
+});
+
+/** Creates a room as `owner` (joined) and returns { roomId, ownerToken }. */
+async function createOwnedRoom(owner, name = 'managed') {
+  send(owner.ws, { type: 'create_room', name });
+  const created = await next(owner.ws, 'room_created');
+  send(owner.ws, { type: 'join_room', roomId: created.room.id, publicKey: owner.publicKey, ownerToken: created.ownerToken });
+  await next(owner.ws, 'room_joined');
+  return { roomId: created.room.id, ownerToken: created.ownerToken };
+}
+
+test('only the owner token can delete a room; others get a clear error', async () => {
+  const owner = await joinAs('Boss');
+  const { roomId, ownerToken } = await createOwnedRoom(owner);
+  const guest = await joinAs('Guest');
+  send(guest.ws, { type: 'join_room', roomId, publicKey: guest.publicKey });
+  await next(guest.ws, 'room_joined');
+  await next(owner.ws, 'member_joined');
+
+  // Same public key as the owner is not enough: the token is the proof.
+  const impostor = await joinAs('Impostor');
+  send(impostor.ws, { type: 'delete_room', roomId, ownerToken: 'nope' });
+  assert.match((await next(impostor.ws, 'error')).message, /Only the room owner/);
+  send(guest.ws, { type: 'delete_room', roomId });
+  assert.match((await next(guest.ws, 'error')).message, /Only the room owner/);
+
+  send(owner.ws, { type: 'delete_room', roomId, ownerToken });
+  await next(guest.ws, 'room_deleted', (m) => m.roomId === roomId);
+  await next(owner.ws, 'room_deleted', (m) => m.roomId === roomId);
+
+  send(impostor.ws, { type: 'list_rooms' });
+  const list = await next(impostor.ws, 'rooms');
+  assert.equal(list.rooms.some((r) => r.id === roomId), false);
+
+  send(guest.ws, { type: 'message', roomId, id: 'after', iv: b64(12), ciphertext: b64(8), mac: b64(16), timestamp: Date.now() });
+  assert.match((await next(guest.ws, 'error')).message, /not in this room/);
+
+  [owner, guest, impostor].forEach((x) => x.ws.close());
+});
+
+test('the owner leaving without deleting keeps the room; owner reclaims it with the token', async () => {
+  const owner = await joinAs('Keeper');
+  const { roomId, ownerToken } = await createOwnedRoom(owner);
+  const guest = await joinAs('Stays');
+  send(guest.ws, { type: 'join_room', roomId, publicKey: guest.publicKey });
+  await next(guest.ws, 'room_joined');
+  await next(owner.ws, 'member_joined');
+
+  send(owner.ws, { type: 'leave_room', roomId });
+  const left = await next(guest.ws, 'member_left');
+  assert.equal(left.clientId, owner.clientId);
+
+  // Room is alive: a new join works and the owner can still manage it from outside.
+  const back = await joinAs('Keeper');
+  send(back.ws, { type: 'join_room', roomId, publicKey: back.publicKey, ownerToken });
+  const joined = await next(back.ws, 'room_joined');
+  assert.equal(joined.isOwner, true);
+  const meAsMember = joined.members.find((m) => m.clientId === back.clientId);
+  assert.equal(meAsMember.isOwner, true);
+  const joinedEvent = await next(guest.ws, 'member_joined');
+  assert.equal(joinedEvent.member.isOwner, true);
+
+  send(back.ws, { type: 'leave_room', roomId });
+  await next(guest.ws, 'member_left');
+  send(back.ws, { type: 'rename_room', roomId, ownerToken, newName: 'From outside' });
+  const renamed = await next(guest.ws, 'room_renamed');
+  assert.equal(renamed.name, 'From outside');
+
+  [owner, guest, back].forEach((x) => x.ws.close());
+});
+
+test('rename_room is owner only, validated and broadcast to everyone', async () => {
+  const owner = await joinAs('Namer');
+  const { roomId, ownerToken } = await createOwnedRoom(owner);
+  const guest = await joinAs('Other');
+  send(guest.ws, { type: 'rename_room', roomId, newName: 'Hacked' });
+  assert.match((await next(guest.ws, 'error')).message, /Only the room owner/);
+
+  send(owner.ws, { type: 'rename_room', roomId, ownerToken, newName: '   ' });
+  assert.match((await next(owner.ws, 'error')).message, /Room name is required/);
+
+  send(owner.ws, { type: 'rename_room', roomId, ownerToken, newName: 'Team' });
+  const renamed = await next(guest.ws, 'room_renamed');
+  assert.equal(renamed.roomId, roomId);
+  assert.equal(renamed.name, 'Team');
+  await next(owner.ws, 'room_renamed');
+  [owner, guest].forEach((x) => x.ws.close());
+});
+
+test('kick_member is owner only; the target is told, others see member_kicked, and the owner stays', async () => {
+  const owner = await joinAs('Host');
+  const { roomId, ownerToken } = await createOwnedRoom(owner);
+  const guest = await joinAs('Victim');
+  send(guest.ws, { type: 'join_room', roomId, publicKey: guest.publicKey });
+  await next(guest.ws, 'room_joined');
+  await next(owner.ws, 'member_joined');
+  const third = await joinAs('Bystander');
+  send(third.ws, { type: 'join_room', roomId, publicKey: third.publicKey });
+  await next(third.ws, 'room_joined');
+  await next(owner.ws, 'member_joined');
+  await next(guest.ws, 'member_joined');
+
+  send(third.ws, { type: 'kick_member', roomId, targetClientId: guest.clientId });
+  assert.match((await next(third.ws, 'error')).message, /Only the room owner/);
+
+  send(owner.ws, { type: 'kick_member', roomId, ownerToken, targetClientId: owner.clientId });
+  assert.match((await next(owner.ws, 'error')).message, /owner cannot be removed/);
+
+  send(owner.ws, { type: 'kick_member', roomId, ownerToken, targetClientId: guest.clientId });
+  const kickedForOwner = await next(owner.ws, 'member_kicked');
+  assert.equal(kickedForOwner.clientId, guest.clientId);
+  assert.equal((await next(guest.ws, 'member_kicked')).clientId, guest.clientId);
+  assert.equal((await next(third.ws, 'member_kicked')).clientId, guest.clientId);
+
+  send(guest.ws, { type: 'message', roomId, id: 'x1', iv: b64(12), ciphertext: b64(8), mac: b64(16), timestamp: Date.now() });
+  assert.match((await next(guest.ws, 'error')).message, /not in this room/);
+
+  [owner, guest, third].forEach((x) => x.ws.close());
 });

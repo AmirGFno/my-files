@@ -162,9 +162,12 @@ flutter build windows --release
 |------|--------|-------|
 | `join` | `name`, `publicKey` | ورود؛ `publicKey` کلید X25519 به‌صورت base64 (۳۲ بایت) |
 | `list_rooms` | — | لیست روم‌ها |
-| `create_room` | `name` | ساخت روم؛ پاسخ `room_created` |
-| `join_room` | `roomId`, `publicKey` | ورود به روم؛ پاسخ `room_joined` |
-| `leave_room` | `roomId` | خروج |
+| `create_room` | `name` | ساخت روم؛ پاسخ `room_created` (همراه `ownerToken` فقط برای سازنده) |
+| `join_room` | `roomId`, `publicKey`, `ownerToken`? | ورود به روم؛ با `ownerToken` معتبر، مالکیت دوباره برقرار می‌شود. پاسخ `room_joined` |
+| `leave_room` | `roomId` | خروج (روم حتی خالی شود باقی می‌ماند) |
+| `delete_room` | `roomId`, `ownerToken` | فقط مالک؛ حذف روم، پیام‌ها و اعضا |
+| `rename_room` | `roomId`, `ownerToken`, `newName` | فقط مالک؛ تغییر نام |
+| `kick_member` | `roomId`, `ownerToken`, `targetClientId` | فقط مالک؛ اخراج عضو (مالک قابل اخراج نیست) |
 | `message` | `roomId`, `id`, `iv`, `ciphertext`, `mac`, `timestamp` | پیام رمزشده |
 | `wrapped_key` | `roomId`, `toId`, `iv`, `ciphertext`, `mac` | کلید روم wrap‌شده برای `toId` |
 
@@ -173,14 +176,16 @@ flutter build windows --release
 | type | فیلدها |
 |------|--------|
 | `welcome` | `clientId` |
-| `rooms` | `rooms: [{id, name, memberCount}]` |
-| `room_created` | `room: {id, name}` |
-| `room_joined` | `roomId`, `name`, `keyHolderId`, `members: [{clientId, name, publicKey}]`, `history` |
+| `rooms` | `rooms: [{id, name, memberCount, ownerId}]` (روم خالی هم با `memberCount: 0` دیده می‌شود) |
+| `room_created` | `room: {id, name, memberCount, ownerId}`, `ownerToken` (فقط برای سازنده) |
+| `room_joined` | `roomId`, `name`, `keyHolderId`, `isOwner`, `members: [{clientId, name, publicKey, isOwner}]`, `history` |
 | `member_joined` | `roomId`, `member`, `keyHolderId` |
 | `member_left` | `roomId`, `clientId` |
 | `message` | `roomId`, `id`, `senderId`, `senderName`, `timestamp`, `iv`, `ciphertext`, `mac` |
 | `wrapped_key` | `roomId`, `fromId`, `toId`, `iv`, `ciphertext`, `mac` |
-| `room_deleted` | `roomId` (وقتی آخرین عضو خارج شد) |
+| `room_deleted` | `roomId` (وقتی مالک روم را حذف کند) |
+| `room_renamed` | `roomId`, `name` |
+| `member_kicked` | `roomId`, `clientId` (به خود عضو اخراج‌شده و بقیه اعضا) |
 | `error` | `message` |
 
 محدودیت‌ها: نام کاربر ۳۲ کاراکتر، نام روم ۵۰ کاراکتر، ciphertext حداکثر ۴۰۹۶ کاراکتر base64، و ۱۰۰ پیام آخر هر روم در حافظه.
@@ -189,7 +194,7 @@ flutter build windows --release
 
 # English summary
 
-**Local Chat** is a Flutter app (Windows and Android) that talks to a WebSocket host on the LAN. Messages are end-to-end encrypted: the server stores and relays only ciphertext, kept in RAM with a cap of 100 messages per room. Rooms are deleted when the last member leaves.
+**Local Chat** is a Flutter app (Windows and Android) that talks to a WebSocket host on the LAN. Messages are end-to-end encrypted: the server stores and relays only ciphertext, kept in RAM with a cap of 100 messages per room. Rooms are kept in RAM when they become empty; only the owner can delete a room (`delete_room`), rename it, or remove members. The owner token is given only to the creator and is kept in RAM by the app for the session.
 
 - **Server** (`server/`): Node.js + `ws`. Run `npm install && npm start`, `npm test` runs the protocol tests.
 - **Windows build**: the release folder contains `server/` with `node_modules` and a portable `node.exe`. The app starts the bundled server (hidden) when port 8080 is closed and it points to this machine. It shows the LAN address to share.

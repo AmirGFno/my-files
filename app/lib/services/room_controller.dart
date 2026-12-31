@@ -32,19 +32,26 @@ const int kMaxMessages = 100;
 const int kMaxFileBytes = 1024 * 1024;
 
 class RoomMember {
-  const RoomMember({required this.clientId, required this.name, required this.publicKey});
+  const RoomMember({
+    required this.clientId,
+    required this.name,
+    required this.publicKey,
+    this.isOwner = false,
+  });
 
   factory RoomMember.fromJson(Map<String, dynamic> json) {
     return RoomMember(
       clientId: json['clientId'] as String,
       name: json['name']?.toString() ?? '',
       publicKey: json['publicKey'] as String,
+      isOwner: json['isOwner'] == true,
     );
   }
 
   final String clientId;
   final String name;
   final String publicKey;
+  final bool isOwner;
 }
 
 /// A one-off notice for the chat screen (snackbar), optionally closing the room.
@@ -75,6 +82,10 @@ class RoomController extends ChangeNotifier {
 
   final Map<String, RoomMember> members = {};
   final List<ChatItem> messages = [];
+  /// Current room name (the host can rename the room). Empty until joined.
+  String name = '';
+  /// True when this room's owner connection is the one talking to the host.
+  bool isOwner = false;
   JoinState joinState = JoinState.joining;
   KeyState keyState = KeyState.exchanging;
   String? joinError;
@@ -109,7 +120,13 @@ class RoomController extends ChangeNotifier {
     _joinTimer = Timer(kJoinTimeout, () {
       if (joinState == JoinState.joining) _failJoin(S.t('joinTimeout'));
     });
-    final sent = ws.send({'type': 'join_room', 'roomId': roomId, 'publicKey': crypto.publicKeyB64});
+    final token = ws.ownerTokens[roomId];
+    final sent = ws.send({
+      'type': 'join_room',
+      'roomId': roomId,
+      'publicKey': crypto.publicKeyB64,
+      if (token != null) 'ownerToken': token,
+    });
     if (!sent) _failJoin(S.t('notConnected'));
     _changed();
   }
@@ -158,6 +175,11 @@ class RoomController extends ChangeNotifier {
         _onIncoming(msg);
       case 'room_deleted':
         _close();
+      case 'room_renamed':
+        name = msg['name']?.toString() ?? name;
+        _changed();
+      case 'member_kicked':
+        _onKicked(msg);
     }
   }
 
@@ -188,6 +210,10 @@ class RoomController extends ChangeNotifier {
         ..clear()
         ..addAll(history);
 
+      final roomName = msg['name'];
+      if (roomName is String && roomName.isNotEmpty) name = roomName;
+      isOwner = msg['isOwner'] == true;
+
       joinState = JoinState.joined;
       joinError = null;
 
@@ -216,6 +242,15 @@ class RoomController extends ChangeNotifier {
     if (msg['keyHolderId'] == selfId && _roomKey != null) {
       _wrapFor(member);
     }
+  }
+
+  void _onKicked(Map<String, dynamic> msg) {
+    if (msg['clientId'] == selfId) {
+      _kicked();
+      return;
+    }
+    members.remove(msg['clientId']);
+    _changed();
   }
 
   void _onMemberLeft(Map<String, dynamic> msg) {
@@ -507,6 +542,48 @@ class RoomController extends ChangeNotifier {
     messages.clear();
     _emit(RoomEvent(S.t('roomClosed'), roomClosed: true));
     _changed();
+  }
+
+  /// This device was removed from the room by its owner.
+  void _kicked() {
+    closed = true;
+    _roomKey = null;
+    _keyTimeout?.cancel();
+    _joinTimer?.cancel();
+    _cancelSendTimers();
+    members.clear();
+    messages.clear();
+    _emit(RoomEvent(S.t('youWereRemoved'), roomClosed: true));
+    _changed();
+  }
+
+  // ------------------------------------------------------------ owner
+
+  /// True when this device can manage the room: it is the owner connection
+  /// and holds the owner token.
+  bool get canManage => isOwner && joined && !closed && ws.ownerTokens.containsKey(roomId);
+
+  /// Sends an owner-only command with the owner token. False when not allowed or offline.
+  bool _ownerSend(Map<String, dynamic> payload) {
+    final token = ws.ownerTokens[roomId];
+    if (!canManage || token == null) return false;
+    return ws.send({...payload, 'roomId': roomId, 'ownerToken': token});
+  }
+
+  bool renameRoom(String newName) => _ownerSend({'type': 'rename_room', 'newName': newName.trim()});
+
+  bool kickMember(String clientId) => _ownerSend({'type': 'kick_member', 'targetClientId': clientId});
+
+  /// Deletes the room for everyone. The room closes for this device too.
+  bool deleteRoom() {
+    final sent = _ownerSend({'type': 'delete_room'});
+    if (sent) {
+      // Nothing to tell the host on leave any more.
+      closed = true;
+      _roomKey = null;
+      _changed();
+    }
+    return sent;
   }
 
   void _cancelSendTimers() {

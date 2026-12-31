@@ -162,5 +162,25 @@ class S {
     'bg_shapes': {'fa': 'اشکال محو', 'en': 'Faded shapes'},
     'bg_paper': {'fa': 'بافت کاغذی', 'en': 'Paper texture'},
     'bg_plain': {'fa': 'ساده', 'en': 'Plain'},
+    'ownerBadge': {'fa': 'مالک', 'en': 'Owner'},
+    'leaveRoomTitle': {'fa': 'روم حذف شود یا باز بماند؟', 'en': 'Delete the room or keep it open?'},
+    'leaveRoomBody': {
+      'fa': 'شما مالک این روم هستید. با حذف روم، پیام‌ها و اعضا برای همه از بین می‌روند. اگر باز بماند، روم خالی در سرور می‌ماند تا خودتان حذفش کنید یا سرور ری‌استارت شود.',
+      'en': 'You own this room. Deleting it removes its messages and members for everyone. If you keep it, the empty room stays on the server until you delete it or the server restarts.',
+    },
+    'deleteAndLeave': {'fa': 'خروج و حذف روم', 'en': 'Leave and delete room'},
+    'leaveKeep': {'fa': 'خروج بدون حذف', 'en': 'Leave without deleting'},
+    'membersTitle': {'fa': 'اعضای روم', 'en': 'Room members'},
+    'renameRoom': {'fa': 'تغییر نام', 'en': 'Rename'},
+    'deleteRoom': {'fa': 'حذف روم', 'en': 'Delete room'},
+    'deleteRoomConfirm': {
+      'fa': 'روم برای همه حذف شود؟ پیام‌ها و اعضا از بین می‌روند.',
+      'en': 'Delete the room for everyone? Messages and members will be removed.',
+    },
+    'kickMember': {'fa': 'اخراج', 'en': 'Remove'},
+    'kickConfirm': {'fa': 'این عضو از روم اخراج شود؟', 'en': 'Remove this member from the room?'},
+    'youWereRemoved': {'fa': 'مالک روم شما را از روم خارج کرد.', 'en': 'The room owner removed you from this room.'},
+    'save': {'fa': 'ذخیره', 'en': 'Save'},
+    'newRoomName': {'fa': 'نام جدید روم', 'en': 'New room name'},
   };
 }
