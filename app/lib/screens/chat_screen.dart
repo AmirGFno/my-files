@@ -137,6 +137,11 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
         ),
         actions: [
+          if (_room.keyState == KeyState.failed)
+            TextButton(
+              onPressed: _room.retryKeyExchange,
+              child: Text(S.t('retry')),
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 16, left: 8),
             child: Center(child: StatusDot(color: _keyColor(p))),

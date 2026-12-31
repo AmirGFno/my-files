@@ -126,7 +126,8 @@ test('join_room returns members with public keys, keyHolderId and member_joined'
   const a = await joinAs('Ali');
   const roomId = await createRoom(a);
 
-  // First member alone: no key holder, so it must create the room key.
+  // The creator is already a member (create_room). Its join_room answers with
+  // the current state: alone, so it must create the room key.
   send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
   const joinedA = await next(a.ws, 'room_joined');
   assert.equal(joinedA.keyHolderId, null);
@@ -144,9 +145,10 @@ test('join_room returns members with public keys, keyHolderId and member_joined'
   assert.equal(joinedMsg.member.publicKey, b.publicKey);
   assert.equal(joinedMsg.keyHolderId, a.clientId);
 
-  // Joining the same room twice is rejected.
+  // Re-joining the same room returns the current state, not an error.
   send(b.ws, { type: 'join_room', roomId, publicKey: b.publicKey });
-  assert.match((await next(b.ws, 'error')).message, /Already in this room/);
+  const again = await next(b.ws, 'room_joined');
+  assert.equal(again.members.length, 2);
 
   a.ws.close();
   b.ws.close();
@@ -296,6 +298,36 @@ test('history is capped at 100 encrypted messages per room', async () => {
   assert.equal(joined.history[0].id, 'm5');
   assert.equal(joined.history.at(-1).id, 'm104');
 
+  a.ws.close();
+  b.ws.close();
+});
+
+test('create_room makes the creator the first member with a usable count', async () => {
+  const a = await joinAs('Owner');
+  send(a.ws, { type: 'create_room', name: 'solo' });
+  const created = await next(a.ws, 'room_created');
+  assert.equal(created.room.memberCount, 1);
+  send(a.ws, { type: 'join_room', roomId: created.room.id, publicKey: a.publicKey });
+  const joined = await next(a.ws, 'room_joined');
+  assert.equal(joined.members.length, 1);
+  assert.equal(joined.keyHolderId, null, 'creator creates the room key');
+  a.ws.close();
+});
+
+test('key_request is relayed only to the other members of the room', async () => {
+  const a = await joinAs('Holder');
+  const roomId = await createRoom(a);
+  send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
+  await next(a.ws, 'room_joined');
+  const b = await joinAs('Newcomer');
+  send(b.ws, { type: 'join_room', roomId, publicKey: b.publicKey });
+  await next(b.ws, 'room_joined');
+  await next(a.ws, 'member_joined');
+
+  send(b.ws, { type: 'key_request', roomId });
+  const req = await next(a.ws, 'key_request');
+  assert.equal(req.fromId, b.clientId);
+  assert.equal(req.publicKey, b.publicKey);
   a.ws.close();
   b.ws.close();
 });
