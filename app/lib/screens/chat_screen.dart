@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,7 +12,7 @@ import '../i18n/strings.dart';
 import '../models/chat_item.dart';
 import '../services/room_controller.dart';
 import '../theme/palette.dart';
-import '../widgets/app_background.dart';
+import '../widgets/chat_backgrounds.dart';
 import '../widgets/linked_text.dart';
 import '../widgets/status_dot.dart';
 
@@ -27,6 +30,9 @@ class ChatScreen extends StatefulWidget {
 /// Distance from the bottom (in logical pixels) still counted as "at the end".
 const double _nearEnd = 160;
 
+/// Text preview is capped so a large text file cannot freeze the dialog.
+const int _previewChars = 20000;
+
 class _ChatScreenState extends State<ChatScreen> {
   late final RoomController _room;
   late final StreamSubscription<RoomEvent> _eventSub;
@@ -36,6 +42,7 @@ class _ChatScreenState extends State<ChatScreen> {
   ReplyRef? _replyTo;
   bool _popped = false;
   bool _showJump = false;
+  bool _busy = false;
 
   @override
   void initState() {
@@ -75,10 +82,15 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _onEvent(RoomEvent event) {
     if (!mounted) return;
+    _snack(event.message);
+    if (event.roomClosed) _pop();
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(event.message)));
-    if (event.roomClosed) _pop();
+      ..showSnackBar(SnackBar(content: Text(text)));
   }
 
   void _pop() {
@@ -109,6 +121,38 @@ class _ChatScreenState extends State<ChatScreen> {
     _scrollToEnd();
   }
 
+  Future<void> _pickFile() async {
+    if (_busy || !_room.canSend) return;
+    final result = await FilePicker.platform.pickFiles(withData: true, type: FileType.any);
+    if (result == null || result.files.isEmpty || !mounted) return;
+    final picked = result.files.single;
+    final bytes = picked.bytes;
+    if (picked.size > kMaxFileBytes || (bytes != null && bytes.length > kMaxFileBytes)) {
+      _snack(S.t('fileTooLarge'));
+      return;
+    }
+    if (bytes == null) {
+      _snack(S.t('fileReadFailed'));
+      return;
+    }
+    final reply = _replyTo;
+    setState(() {
+      _busy = true;
+      _replyTo = null;
+    });
+    final error = await _room.sendFile(_safeName(picked.name), bytes, mimeForName(picked.name), replyTo: reply);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (error != null) _snack(error);
+    _scrollToEnd();
+  }
+
+  static String _safeName(String name) {
+    final cleaned = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    final short = String.fromCharCodes(cleaned.runes.take(120));
+    return short.isEmpty ? 'file' : short;
+  }
+
   bool get _isDesktop =>
       defaultTargetPlatform == TargetPlatform.windows ||
       defaultTargetPlatform == TargetPlatform.linux ||
@@ -126,63 +170,251 @@ class _ChatScreenState extends State<ChatScreen> {
     return KeyEventResult.ignored;
   }
 
+  String _snippetOf(ChatItem item) {
+    final file = item.file;
+    final raw = file != null ? '📎 ${file.name}' : (item.text ?? '');
+    return String.fromCharCodes(raw.runes.take(100));
+  }
+
   void _startReply(ChatItem item) {
     final me = AppScope.read(context).ws.clientId;
-    final text = item.text ?? '';
     setState(() {
       _replyTo = ReplyRef(
         id: item.id,
         senderName: item.senderId == me ? S.t('you') : item.senderName,
-        snippet: String.fromCharCodes(text.runes.take(100)),
+        snippet: _snippetOf(item),
       );
     });
   }
 
   void _jumpTo(String id) {
-    final context = _itemKeys[id]?.currentContext;
-    if (context == null) {
+    final target = _itemKeys[id]?.currentContext;
+    if (target == null) {
       _snack(S.t('quotedMissing'));
       return;
     }
-    Scrollable.ensureVisible(context, duration: const Duration(milliseconds: 260), alignment: 0.5);
+    Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 260), alignment: 0.5);
   }
 
-  void _snack(String text) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
-  }
+  // ------------------------------------------------------------ menu
 
-  Future<void> _showActions(ChatItem item) async {
-    if (item.state != ItemState.ready || item.text == null) return;
-    final choice = await showModalBottomSheet<String>(
+  /// Small popup next to the pointer (right-click on desktop, long-press on mobile).
+  Future<void> _showMenu(ChatItem item, Offset position) async {
+    final p = AppScope.read(context).palette;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final file = item.file;
+    final canCopy = item.text != null;
+    final canPreview = file != null && (_isImage(file) || _isText(file));
+
+    final choice = await showMenu<String>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
+      position: RelativeRect.fromRect(position & const Size(1, 1), Offset.zero & overlay.size),
+      color: p.card,
+      elevation: p.dark ? 0 : 10,
+      shadowColor: p.dark ? p.glow : const Color(0x332563EB),
+      constraints: const BoxConstraints(minWidth: 210, maxWidth: 240),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: p.accent.withValues(alpha: p.dark ? 0.7 : 0.2)),
+      ),
+      items: [
+        _menuItem('reply', Icons.reply, S.t('reply'), p),
+        if (canCopy) _menuItem('copy', Icons.copy_rounded, S.t('copyText'), p),
+        if (canPreview) _menuItem('preview', Icons.visibility_outlined, S.t('previewFile'), p),
+        if (file != null) _menuItem('save', Icons.download_rounded, S.t('saveFile'), p),
+        if (file != null) _menuItem('copyName', Icons.badge_outlined, S.t('copyFileName'), p),
+        _menuItem('details', Icons.info_outline, S.t('details'), p),
+        _menuItem('hide', Icons.visibility_off_outlined, S.t('hideHere'), p),
+      ],
+    );
+    if (!mounted || choice == null) return;
+
+    switch (choice) {
+      case 'reply':
+        _startReply(item);
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: item.text!));
+        _snack(S.t('copied'));
+      case 'preview':
+        await _preview(file!);
+      case 'save':
+        await _saveFile(file!);
+      case 'copyName':
+        await Clipboard.setData(ClipboardData(text: file!.name));
+        _snack(S.t('copied'));
+      case 'details':
+        _showDetails(item);
+      case 'hide':
+        setState(() => item.hiddenHere = true);
+    }
+  }
+
+  PopupMenuItem<String> _menuItem(String value, IconData icon, String label, Palette p) {
+    return PopupMenuItem<String>(
+      value: value,
+      height: 42,
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: p.accent),
+          const SizedBox(width: 12),
+          Expanded(child: Text(label, style: TextStyle(color: p.text, fontSize: 14))),
+        ],
+      ),
+    );
+  }
+
+  void _showDetails(ChatItem item) {
+    final p = AppScope.read(context).palette;
+    final file = item.file;
+    final t = item.localTime;
+    final stamp = localDigits(
+      '${t.year}/${t.month.toString().padLeft(2, '0')}/${t.day.toString().padLeft(2, '0')} '
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}',
+    );
+    final rows = <(String, String)>[
+      (S.t('detailSender'), item.senderName.isEmpty ? S.t('you') : item.senderName),
+      (S.t('detailTime'), stamp),
+      if (file != null) (S.t('detailSize'), _formatSize(file.size)),
+      if (file != null) (S.t('detailType'), file.mime),
+      (S.t('detailEncryption'), S.t('encryptionValue')),
+    ];
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.card,
+        title: Text(S.t('details')),
+        content: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ListTile(
-              leading: const Icon(Icons.reply),
-              title: Text(S.t('reply')),
-              onTap: () => Navigator.pop(ctx, 'reply'),
+            for (final (label, value) in rows)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text.rich(TextSpan(children: [
+                  TextSpan(text: '$label: ', style: TextStyle(color: p.textMuted)),
+                  TextSpan(text: value, style: TextStyle(color: p.text)),
+                ])),
+              ),
+          ],
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.t('close')))],
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------ files
+
+  static bool _isImage(FileRef f) => f.mime.startsWith('image/') || kImageExtensions.contains(f.extension);
+
+  static bool _isText(FileRef f) => f.mime.startsWith('text/') || kTextExtensions.contains(f.extension);
+
+  Future<void> _saveFile(FileRef file) async {
+    try {
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: S.t('saveFile'),
+        fileName: file.name,
+        bytes: file.bytes,
+      );
+      if (path != null) _snack(S.t('fileSaved'));
+    } catch (_) {
+      _snack(S.t('fileSaveFailed'));
+    }
+  }
+
+  Future<void> _preview(FileRef file) async {
+    if (_isImage(file)) {
+      _openLightbox(file);
+      return;
+    }
+    final p = AppScope.read(context).palette;
+    final text = _isText(file) ? _decodeText(file.bytes) : null;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: p.card,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640, maxHeight: 520),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(file.name, style: TextStyle(color: p.accent, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 10),
+                Flexible(
+                  child: text == null
+                      ? Text(S.t('previewUnavailable'), style: TextStyle(color: p.textMuted))
+                      : SingleChildScrollView(
+                          child: SelectableText(text, style: TextStyle(color: p.text, fontSize: 13)),
+                        ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.t('close'))),
+                    FilledButton(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _saveFile(file);
+                      },
+                      child: Text(S.t('saveFile')),
+                    ),
+                  ],
+                ),
+              ],
             ),
-            ListTile(
-              leading: const Icon(Icons.copy),
-              title: Text(S.t('copyText')),
-              onTap: () => Navigator.pop(ctx, 'copy'),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String _decodeText(Uint8List bytes) {
+    final text = utf8.decode(bytes, allowMalformed: true);
+    return text.length > _previewChars ? '${text.substring(0, _previewChars)}\n…' : text;
+  }
+
+  void _openLightbox(FileRef file) {
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black87,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(12),
+        child: Stack(
+          children: [
+            InteractiveViewer(
+              minScale: 0.5,
+              maxScale: 6,
+              child: Center(child: Image.memory(file.bytes, fit: BoxFit.contain)),
+            ),
+            PositionedDirectional(
+              top: 0,
+              end: 0,
+              child: IconButton(
+                icon: const Icon(Icons.close, color: Colors.white),
+                onPressed: () => Navigator.pop(ctx),
+              ),
             ),
           ],
         ),
       ),
     );
-    if (!mounted) return;
-    if (choice == 'reply') {
-      _startReply(item);
-    } else if (choice == 'copy') {
-      await Clipboard.setData(ClipboardData(text: item.text!));
-      if (mounted) _snack(S.t('copied'));
+  }
+
+  void _openFileFromBubble(FileRef file) {
+    if (_isImage(file)) {
+      _openLightbox(file);
+    } else {
+      _preview(file);
     }
   }
+
+  static String _formatSize(int bytes) => formatFileSize(bytes);
+
+  // ------------------------------------------------------------ build helpers
 
   Color _keyColor(Palette p) => switch (_room.keyState) {
         KeyState.exchanging => p.accentSoft,
@@ -201,11 +433,12 @@ class _ChatScreenState extends State<ChatScreen> {
     };
   }
 
-  /// Date separators, plus the messages in order.
+  /// Date separators, plus the visible messages in order.
   List<Object> _rows() {
     final rows = <Object>[];
     String? lastDay;
     for (final item in _room.messages) {
+      if (item.hiddenHere) continue;
       final t = item.localTime;
       final day = '${t.year}-${t.month}-${t.day}';
       if (day != lastDay) {
@@ -256,6 +489,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 const SizedBox(width: 6),
                 Icon(Icons.lock_outline, size: 12, color: _keyColor(p)),
                 const SizedBox(width: 8),
+                Icon(Icons.people_outline, size: 13, color: p.textMuted),
+                const SizedBox(width: 3),
                 Text(
                   S.t('members', {'n': localDigits('${_room.memberCount}')}),
                   style: TextStyle(fontSize: 12, color: p.textMuted),
@@ -273,12 +508,14 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ],
       ),
-      body: AppBackground(
+      body: ChatBackground(
+        id: app.chatBackground,
+        palette: p,
         child: _room.joinState == JoinState.failed
             ? _JoinFailed(message: _room.joinError ?? S.t('joinFailed'), onRetry: _room.retryJoin, palette: p)
             : _room.joinState == JoinState.joining
                 ? Center(child: Text(S.t('joiningRoom'), style: TextStyle(color: p.textMuted)))
-                : _room.messages.isEmpty
+                : rows.isEmpty
                     ? Center(child: Text(S.t('noMessages'), style: TextStyle(color: p.textMuted)))
                     : ListView.builder(
                         controller: _scroll,
@@ -291,15 +528,15 @@ class _ChatScreenState extends State<ChatScreen> {
                           }
                           final item = row as ChatItem;
                           final key = _itemKeys.putIfAbsent(item.id, () => GlobalKey());
-                          final mine = item.senderId == me;
                           return KeyedSubtree(
                             key: key,
                             child: _Bubble(
                               item: item,
-                              mine: mine,
+                              mine: item.senderId == me,
                               palette: p,
-                              onLongPress: () => _showActions(item),
+                              onMenu: (pos) => _showMenu(item, pos),
                               onQuoteTap: _jumpTo,
+                              onOpenFile: _openFileFromBubble,
                             ),
                           );
                         },
@@ -321,14 +558,22 @@ class _ChatScreenState extends State<ChatScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (_busy)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                        const SizedBox(width: 8),
+                        Text(S.t('sendingFile'), style: TextStyle(color: p.textMuted, fontSize: 12)),
+                      ],
+                    ),
+                  ),
                 if (_replyTo != null)
                   Container(
                     margin: const EdgeInsets.only(bottom: 8),
                     padding: const EdgeInsets.only(right: 4, top: 4, bottom: 4),
-                    decoration: BoxDecoration(
-                      color: p.card,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
+                    decoration: BoxDecoration(color: p.card, borderRadius: BorderRadius.circular(10)),
                     child: Row(
                       children: [
                         Container(width: 3, height: 34, color: p.accent),
@@ -360,6 +605,11 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 Row(
                   children: [
+                    IconButton(
+                      tooltip: S.t('attachFile'),
+                      onPressed: _room.canSend && !_busy ? _pickFile : null,
+                      icon: const Icon(Icons.attach_file),
+                    ),
                     Expanded(
                       child: Focus(
                         onKeyEvent: _onInputKey,
@@ -383,7 +633,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     const SizedBox(width: 8),
                     IconButton.filled(
                       tooltip: S.t('typeMessage'),
-                      onPressed: _room.canSend ? _send : null,
+                      onPressed: _room.canSend && !_busy ? _send : null,
                       icon: const Icon(Icons.send),
                     ),
                   ],
@@ -451,37 +701,45 @@ class _DateChip extends StatelessWidget {
   }
 }
 
-/// One message bubble with a short entrance animation.
+/// One message bubble (text or file) with a short entrance animation.
 class _Bubble extends StatelessWidget {
   const _Bubble({
     required this.item,
     required this.mine,
     required this.palette,
-    required this.onLongPress,
+    required this.onMenu,
     required this.onQuoteTap,
+    required this.onOpenFile,
   });
 
   final ChatItem item;
   final bool mine;
   final Palette palette;
-  final VoidCallback onLongPress;
+  final void Function(Offset globalPosition) onMenu;
   final void Function(String id) onQuoteTap;
+  final void Function(FileRef file) onOpenFile;
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
+    final file = item.file;
 
     final Widget body = switch (item.state) {
-      ItemState.ready => LinkedText(
-          text: item.text ?? '',
-          style: TextStyle(color: p.text),
-          linkColor: p.accent,
-        ),
       ItemState.pending => Text(
           S.t('waitingKey'),
           style: TextStyle(color: p.textMuted, fontStyle: FontStyle.italic),
         ),
       ItemState.failed => Text(S.t('cannotDecrypt'), style: TextStyle(color: p.danger)),
+      ItemState.ready when file != null => _FileBody(
+          file: file,
+          palette: p,
+          onOpen: () => onOpenFile(file),
+        ),
+      ItemState.ready => LinkedText(
+          text: item.text ?? '',
+          style: TextStyle(color: p.text),
+          linkColor: p.accent,
+        ),
     };
 
     final reply = item.replyTo;
@@ -490,8 +748,8 @@ class _Bubble extends StatelessWidget {
       alignment: mine ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onLongPress: onLongPress,
-        onSecondaryTap: onLongPress,
+        onLongPressStart: (d) => onMenu(d.globalPosition),
+        onSecondaryTapDown: (d) => onMenu(d.globalPosition),
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 4),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -561,7 +819,7 @@ class _Bubble extends StatelessWidget {
                   ),
                 ),
               ],
-              const SizedBox(height: 2),
+              const SizedBox(height: 4),
               body,
               const SizedBox(height: 2),
               Row(
@@ -591,6 +849,91 @@ class _Bubble extends StatelessWidget {
         );
       },
       child: bubble,
+    );
+  }
+}
+
+/// Body of a file message: a thumbnail for images, otherwise a file card.
+class _FileBody extends StatelessWidget {
+  const _FileBody({required this.file, required this.palette, required this.onOpen});
+
+  final FileRef file;
+  final Palette palette;
+  final VoidCallback onOpen;
+
+  static IconData iconFor(String ext, String mime) {
+    if (mime.startsWith('image/') || kImageExtensions.contains(ext)) return Icons.image_outlined;
+    if (mime.startsWith('audio/')) return Icons.audiotrack_outlined;
+    if (mime.startsWith('video/')) return Icons.movie_outlined;
+    return switch (ext) {
+      'pdf' => Icons.picture_as_pdf_outlined,
+      'zip' || 'rar' || '7z' || 'tar' || 'gz' => Icons.folder_zip_outlined,
+      'doc' || 'docx' || 'odt' || 'rtf' => Icons.description_outlined,
+      'xls' || 'xlsx' || 'csv' || 'ods' => Icons.table_chart_outlined,
+      'ppt' || 'pptx' => Icons.slideshow_outlined,
+      _ => kTextExtensions.contains(ext) ? Icons.article_outlined : Icons.insert_drive_file_outlined,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final isImage = file.mime.startsWith('image/') || kImageExtensions.contains(file.extension);
+
+    if (isImage) {
+      return GestureDetector(
+        onTap: onOpen,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 240, maxHeight: 260),
+            child: Image.memory(file.bytes, fit: BoxFit.contain, gaplessPlayback: true),
+          ),
+        ),
+      );
+    }
+
+    final size = formatFileSize(file.size);
+    return InkWell(
+      onTap: onOpen,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        width: 240,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: p.accent.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: p.accent.withValues(alpha: 0.25)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: p.accent.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(iconFor(file.extension, file.mime), color: p.accent),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.text)),
+                  Text(
+                    '${file.extension.isEmpty ? '—' : file.extension.toUpperCase()} · $size',
+                    style: TextStyle(color: p.textMuted, fontSize: 11),
+                  ),
+                  Text(S.t('fileCardHint'), style: TextStyle(color: p.textMuted, fontSize: 10)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

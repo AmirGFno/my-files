@@ -339,3 +339,26 @@ test('welcome carries the protocol version', async () => {
   assert.equal(welcome.protocol, 2);
   ws.close();
 });
+
+test('a file-sized encrypted envelope (about 1 MB) is relayed; anything larger is rejected', async () => {
+  const a = await joinAs('Sender');
+  const roomId = await createRoom(a);
+  send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
+  await next(a.ws, 'room_joined');
+  const b = await joinAs('Receiver');
+  send(b.ws, { type: 'join_room', roomId, publicKey: b.publicKey });
+  await next(b.ws, 'room_joined');
+  await next(a.ws, 'member_joined');
+
+  const iv = Buffer.alloc(12, 1).toString('base64');
+  const mac = Buffer.alloc(16, 2).toString('base64');
+  const big = 'A'.repeat(1900000); // valid base64 alphabet, under the cap
+  send(a.ws, { type: 'message', roomId, id: 'big-1', iv, ciphertext: big, mac, timestamp: Date.now() });
+  const got = await next(b.ws, 'message');
+  assert.equal(got.ciphertext.length, 1900000);
+
+  send(a.ws, { type: 'message', roomId, id: 'big-2', iv, ciphertext: 'A'.repeat(2000004), mac, timestamp: Date.now() });
+  assert.match((await next(a.ws, 'error')).message, /Invalid encrypted message/);
+  a.ws.close();
+  b.ws.close();
+});

@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 /// Colors and typography for one visual theme.
@@ -76,7 +78,8 @@ class Palette {
 
   static Palette of(String theme) => theme == 'hacker' ? hacker : clean;
 
-  ThemeData toThemeData() {
+  ThemeData toThemeData([String? fontOverride]) {
+    final family = fontOverride ?? fontFamily;
     final scheme = ColorScheme(
       brightness: dark ? Brightness.dark : Brightness.light,
       primary: accent,
@@ -91,9 +94,9 @@ class Palette {
     final typography = Typography.material2021();
     final base = dark ? typography.white : typography.black;
     final textTheme = base.apply(
-      fontFamily: fontFamily,
-      // Persian glyphs are missing from JetBrains Mono; fall back to system fonts.
-      fontFamilyFallback: const ['Tahoma', 'Segoe UI', 'Arial'],
+      fontFamily: family,
+      // Persian glyphs are missing from most Latin fonts; Vazirmatn covers them.
+      fontFamilyFallback: const ['Vazirmatn', 'Tahoma', 'Segoe UI', 'Arial'],
       bodyColor: text,
       displayColor: text,
     );
@@ -102,15 +105,17 @@ class Palette {
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: bg,
-      fontFamily: fontFamily,
+      fontFamily: family,
       textTheme: textTheme,
       appBarTheme: AppBarTheme(
-        backgroundColor: surface,
+        backgroundColor: Colors.transparent,
         foregroundColor: text,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
         surfaceTintColor: Colors.transparent,
+        titleTextStyle: TextStyle(color: text, fontSize: 17, fontWeight: FontWeight.w600),
+        flexibleSpace: GlassBar(palette: this),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
@@ -148,3 +153,38 @@ class Palette {
     );
   }
 }
+
+/// Translucent, blurred app bar background with a thin accent line.
+/// Hacker: neon green edge with a soft glow. Clean: soft blue edge and shadow.
+class GlassBar extends StatelessWidget {
+  const GlassBar({super.key, required this.palette});
+
+  final Palette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                p.surface.withValues(alpha: p.dark ? 0.92 : 0.86),
+                p.surface.withValues(alpha: p.dark ? 0.78 : 0.70),
+              ],
+            ),
+            border: Border(bottom: BorderSide(color: p.accent.withValues(alpha: p.dark ? 0.55 : 0.22))),
+            boxShadow: p.dark
+                ? [BoxShadow(color: p.glow, blurRadius: 14)]
+                : const [BoxShadow(color: Color(0x142563EB), blurRadius: 14, offset: Offset(0, 4))],
+          ),
+        ),
+      ),
+    );
+  }
+}
+

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
@@ -27,6 +28,9 @@ const Duration kSendTimeout = Duration(seconds: 10);
 
 /// Same cap as the host keeps.
 const int kMaxMessages = 100;
+
+/// Largest file that can be sent (before encryption).
+const int kMaxFileBytes = 1024 * 1024;
 
 class RoomMember {
   const RoomMember({required this.clientId, required this.name, required this.publicKey});
@@ -366,14 +370,26 @@ class RoomController extends ChangeNotifier {
   void _applyPlain(ChatItem item, String plain) {
     try {
       final obj = jsonDecode(plain);
-      if (obj is Map && obj['v'] == 1 && obj['text'] is String) {
-        item.text = obj['text'] as String;
+      if (obj is Map && obj['v'] == 1) {
         final reply = obj['replyTo'];
         if (reply is Map) item.replyTo = ReplyRef.fromJson(reply.cast<String, dynamic>());
-        return;
+        if (obj['text'] is String) {
+          item.text = obj['text'] as String;
+          return;
+        }
+        final file = obj['file'];
+        if (file is Map) {
+          item.file = FileRef(
+            name: file['name']?.toString() ?? 'file',
+            mime: file['mime']?.toString() ?? 'application/octet-stream',
+            size: (file['size'] as num?)?.toInt() ?? 0,
+            bytes: base64Decode(file['data'] as String),
+          );
+          return;
+        }
       }
     } catch (_) {
-      // Not JSON: legacy plain text.
+      // Not a valid envelope: fall through to legacy plain text.
     }
     item.text = plain;
   }
@@ -389,17 +405,42 @@ class RoomController extends ChangeNotifier {
   /// Encrypts and sends [text], optionally as a reply. The item appears
   /// immediately as "sending" and becomes "sent" when the host echoes it back.
   Future<void> send(String text, {ReplyRef? replyTo}) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    await _sendEnvelope({'v': 1, 'text': trimmed}, replyTo: replyTo, text: trimmed);
+  }
+
+  /// Sends a file of at most [kMaxFileBytes]. Returns an error message, or null when sent.
+  Future<String?> sendFile(String name, Uint8List bytes, String mime, {ReplyRef? replyTo}) async {
+    if (bytes.length > kMaxFileBytes) return S.t('fileTooLarge');
+    if (bytes.isEmpty) return S.t('fileEmpty');
+    if (!canSend) return S.t('notConnected');
+    final file = FileRef(name: name, mime: mime, size: bytes.length, bytes: bytes);
+    await _sendEnvelope(
+      {
+        'v': 1,
+        'file': {'name': name, 'mime': mime, 'size': bytes.length, 'data': base64Encode(bytes)},
+      },
+      replyTo: replyTo,
+      file: file,
+    );
+    return null;
+  }
+
+  Future<void> _sendEnvelope(
+    Map<String, dynamic> body, {
+    ReplyRef? replyTo,
+    String? text,
+    FileRef? file,
+  }) async {
     final key = _roomKey;
     final me = selfId;
     if (!canSend || key == null || me == null) return;
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) return;
 
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final id = _newId();
     final envelope = jsonEncode({
-      'v': 1,
-      'text': trimmed,
+      ...body,
       if (replyTo != null) 'replyTo': replyTo.toJson(),
     });
     final blob = await crypto.encryptMessage(
@@ -420,7 +461,8 @@ class RoomController extends ChangeNotifier {
       mac: blob.mac,
     )
       ..state = ItemState.ready
-      ..text = trimmed
+      ..text = text
+      ..file = file
       ..replyTo = replyTo
       ..sendStatus = SendStatus.sending;
     messages.add(item);

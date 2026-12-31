@@ -13,7 +13,9 @@ const PROTOCOL_VERSION = 2;
 const MAX_MESSAGES_PER_ROOM = 100;
 const MAX_NAME_LENGTH = 32;
 const MAX_ROOM_NAME_LENGTH = 50;
-const MAX_CIPHERTEXT_LENGTH = 4096; // base64 characters
+// Text is small, but a file up to 1 MB is sent inside one encrypted envelope:
+// 1 MB -> base64 (x4/3) -> JSON envelope -> base64 again (x4/3) is about 1.9M chars.
+const MAX_CIPHERTEXT_LENGTH = 2000000; // base64 characters
 const MAX_WRAPPED_KEY_LENGTH = 256; // base64 characters
 const X25519_KEY_BYTES = 32;
 const AES_GCM_IV_BYTES = 12;
