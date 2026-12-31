@@ -243,7 +243,7 @@ class RoomController extends ChangeNotifier {
       'type': 'join_room',
       'roomId': roomId,
       'publicKey': crypto.publicKeyB64,
-      if (token != null) 'ownerToken': token,
+      'ownerToken': ?token,
     });
     if (!sent) _failJoin(S.t('notConnected'));
     _changed();
