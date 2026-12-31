@@ -30,9 +30,32 @@ jobs:
       - name: Run protocol tests
         run: npm test
 
+  dart-test:
+    name: Dart server tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run chat server tests (WebSocket protocol)
+        run: flutter test test/chat_server_test.dart
+
   android:
     name: Android APK
-    needs: server-test
+    needs: [server-test, dart-test]
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -114,7 +137,7 @@ jobs:
 
   windows:
     name: Windows release
-    needs: server-test
+    needs: [server-test, dart-test]
     runs-on: windows-latest
     defaults:
       run:

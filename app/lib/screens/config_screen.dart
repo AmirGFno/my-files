@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
+import '../services/local_host.dart';
 import '../services/settings_store.dart';
 import '../theme/palette.dart';
 import '../widgets/app_background.dart';
 import '../widgets/chat_backgrounds.dart';
+import '../widgets/local_address_card.dart';
 
 /// Server address, name, theme and language.
 ///
@@ -103,6 +105,10 @@ class _ConfigScreenState extends State<ConfigScreen> {
                         enabled: !busy,
                         decoration: InputDecoration(labelText: S.t('nameLabel')),
                       ),
+                      if (LocalHost.isAndroid) ...[
+                        const SizedBox(height: 20),
+                        _PhoneHostSection(app: app),
+                      ],
                       const SizedBox(height: 20),
                       Text(S.t('themeLabel'), style: TextStyle(color: p.textMuted)),
                       const SizedBox(height: 6),
@@ -112,6 +118,7 @@ class _ConfigScreenState extends State<ConfigScreen> {
                           ButtonSegment(value: 'clean', label: Text(S.t('themeClean')), icon: const Icon(Icons.wb_sunny_outlined)),
                           ButtonSegment(value: 'bluepink', label: Text(S.t('themeBluePink')), icon: const Icon(Icons.favorite_outline)),
                           ButtonSegment(value: 'mono', label: Text(S.t('themeMono')), icon: const Icon(Icons.contrast)),
+                          ButtonSegment(value: 'normaldark', label: Text(S.t('themeNormalDark')), icon: const Icon(Icons.dark_mode_outlined)),
                         ],
                         selected: {app.theme},
                         onSelectionChanged: (selection) {
@@ -212,6 +219,39 @@ class _ConfigScreenState extends State<ConfigScreen> {
 }
 
 /// A labeled dropdown used for the background and font choices.
+/// Android: switch that makes this phone the chat host, with its status and address.
+class _PhoneHostSection extends StatelessWidget {
+  const _PhoneHostSection({required this.app});
+
+  final AppController app;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = app.palette;
+    final running = app.hostEnabled && app.localAddress != null;
+    final port = app.localHost.activePort ?? LocalHost.defaultPort;
+    final status = app.hostError ??
+        (running ? S.t('hostRunning', {'port': '$port'}) : S.t('hostStopped'));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: app.hostEnabled,
+          title: Text(S.t('hostOnPhone')),
+          subtitle: Text(S.t('hostOnPhoneHint'), style: TextStyle(color: p.textMuted, fontSize: 12)),
+          onChanged: (on) => app.setPhoneHost(on),
+        ),
+        Text(status, style: TextStyle(color: app.hostError != null ? p.danger : p.textMuted)),
+        if (running && app.localAddress != null) ...[
+          const SizedBox(height: 10),
+          LocalAddressCard(address: app.localAddress!),
+        ],
+      ],
+    );
+  }
+}
+
 class _PickerRow extends StatelessWidget {
   const _PickerRow({
     required this.label,

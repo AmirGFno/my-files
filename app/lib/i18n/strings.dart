@@ -39,6 +39,7 @@ class S {
     'themeClean': {'fa': 'تمیز', 'en': 'Clean'},
     'themeBluePink': {'fa': 'آبی و صورتی', 'en': 'Blue & Pink'},
     'themeMono': {'fa': 'سیاه و سفید', 'en': 'Black & white'},
+    'themeNormalDark': {'fa': 'تیره', 'en': 'Dark'},
     'confirmSendFileTitle': {'fa': 'ارسال فایل', 'en': 'Send file'},
     'confirmSendFileBody': {
       'fa': '«{name}» ({size}) رمزنگاری سرتاسری و ارسال می‌شود. ادامه می‌دهید؟',
@@ -70,6 +71,30 @@ class S {
     'editSettings': {'fa': 'ویرایش تنظیمات', 'en': 'Edit settings'},
     'nameRequired': {'fa': 'نام نمایشی را وارد کنید.', 'en': 'Enter a display name.'},
     'hostRequired': {'fa': 'آدرس هاست را وارد کنید.', 'en': 'Enter the host address.'},
+    'hostOnPhone': {
+      'fa': 'این گوشی را میزبان گفتگو کن',
+      'en': 'Host the chat on this phone',
+    },
+    'hostOnPhoneHint': {
+      'fa': 'دستگاه‌های دیگر در همان Wi-Fi با آدرس زیر وصل می‌شوند.',
+      'en': 'Other devices on the same Wi-Fi connect to the address below.',
+    },
+    'hostRunning': {
+      'fa': 'در حال اجرا · پورت {port}',
+      'en': 'Running · port {port}',
+    },
+    'hostStopped': {
+      'fa': 'خاموش',
+      'en': 'Off',
+    },
+    'hostNoWifi': {
+      'fa': 'آدرس Wi-Fi پیدا نشد. به یک شبکه Wi-Fi وصل شوید.',
+      'en': 'No Wi-Fi address found. Connect to a Wi-Fi network.',
+    },
+    'hostAlreadyRunning': {
+      'fa': 'یک میزبان دیگر از این برنامه در حال اجراست.',
+      'en': 'Another host from this app is already running.',
+    },
     'localAddressTitle': {
       'fa': 'آدرس این دستگاه برای دیگران',
       'en': 'This device’s address for others',
