@@ -1,5 +1,30 @@
+import '../i18n/strings.dart';
+
 /// Decryption state of one message in the chat.
 enum ItemState { pending, ready, failed }
+
+/// Delivery state of a message this device sent.
+enum SendStatus { sending, sent, failed }
+
+/// A short quote of the message being replied to. Lives inside the encrypted
+/// envelope, so the server never sees it.
+class ReplyRef {
+  const ReplyRef({required this.id, required this.senderName, required this.snippet});
+
+  factory ReplyRef.fromJson(Map<String, dynamic> json) {
+    return ReplyRef(
+      id: json['id']?.toString() ?? '',
+      senderName: json['senderName']?.toString() ?? '',
+      snippet: json['snippet']?.toString() ?? '',
+    );
+  }
+
+  final String id;
+  final String senderName;
+  final String snippet;
+
+  Map<String, dynamic> toJson() => {'id': id, 'senderName': senderName, 'snippet': snippet};
+}
 
 /// One encrypted message as received from the host, plus its decrypted text.
 class ChatItem {
@@ -35,11 +60,30 @@ class ChatItem {
 
   ItemState state = ItemState.pending;
   String? text;
+  ReplyRef? replyTo;
 
+  /// Only set on messages this device sent.
+  SendStatus? sendStatus;
+
+  DateTime get localTime => DateTime.fromMillisecondsSinceEpoch(timestamp).toLocal();
+
+  /// `HH:MM`, with Persian digits when the app language is Persian.
   String get timeLabel {
-    final time = DateTime.fromMillisecondsSinceEpoch(timestamp).toLocal();
-    final h = time.hour.toString().padLeft(2, '0');
-    final m = time.minute.toString().padLeft(2, '0');
-    return '$h:$m';
+    final t = localTime;
+    final h = t.hour.toString().padLeft(2, '0');
+    final m = t.minute.toString().padLeft(2, '0');
+    return localDigits('$h:$m');
   }
+}
+
+/// Converts ASCII digits to Persian digits when the app runs in Persian.
+String localDigits(String value) {
+  if (S.language != 'fa') return value;
+  const latin = '0123456789';
+  const persian = '۰۱۲۳۴۵۶۷۸۹';
+  var out = value;
+  for (var i = 0; i < 10; i++) {
+    out = out.replaceAll(latin[i], persian[i]);
+  }
+  return out;
 }

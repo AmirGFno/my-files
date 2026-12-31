@@ -9,6 +9,7 @@
 const { randomUUID } = require('crypto');
 const { WebSocketServer } = require('ws');
 
+const PROTOCOL_VERSION = 2;
 const MAX_MESSAGES_PER_ROOM = 100;
 const MAX_NAME_LENGTH = 32;
 const MAX_ROOM_NAME_LENGTH = 50;
@@ -140,7 +141,8 @@ function createChatServer({ port = 8080, host = '0.0.0.0' } = {}) {
         }
         client.name = name;
         client.publicKey = data.publicKey;
-        return send(ws, { type: 'welcome', clientId });
+        // protocol lets the app detect an old server still running on the port.
+        return send(ws, { type: 'welcome', clientId, protocol: PROTOCOL_VERSION });
       }
 
       if (!client.name) {
