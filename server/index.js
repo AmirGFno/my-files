@@ -76,6 +76,17 @@ function createChatServer({
     }
   }
 
+  /// The online member who answers a history request: the owner when online,
+  /// otherwise the oldest online member (Map keeps join order). Never the requester.
+  function pickHistoryResponder(room, requesterId) {
+    const online = (id) => id !== requesterId && room.members.has(id) && clients.has(id);
+    if (online(room.ownerId)) return room.ownerId;
+    for (const id of room.members.keys()) {
+      if (online(id)) return id;
+    }
+    return null;
+  }
+
   function broadcastToRoom(room, payload, exceptClientId = null) {
     for (const clientId of room.members.keys()) {
       if (clientId === exceptClientId) continue;
@@ -399,6 +410,47 @@ function createChatServer({
             fromId: clientId,
             publicKey: member.publicKey,
           }, clientId);
+        }
+
+        case 'history_request': {
+          // A new member asks for the room's history. The server picks one online
+          // member to answer: the owner if present, otherwise the oldest online member.
+          // Only that member sends the encrypted history back (see history_* below).
+          const room = rooms.get(client.roomId);
+          if (!room || client.roomId !== data.roomId) {
+            return sendError(ws, 'You are not in this room');
+          }
+          const member = room.members.get(clientId);
+          const responder = pickHistoryResponder(room, clientId);
+          if (!responder) {
+            return send(ws, { type: 'history_unavailable', roomId: room.id });
+          }
+          return send(clients.get(responder).ws, {
+            type: 'history_request',
+            roomId: room.id,
+            fromId: clientId,
+            publicKey: member.publicKey,
+          });
+        }
+
+        case 'history_start':
+        case 'history_chunk':
+        case 'history_end': {
+          // Encrypted history frames go from the responder to the new member only.
+          // The server checks the route and size but never decrypts anything.
+          const room = rooms.get(client.roomId);
+          if (!room || client.roomId !== data.roomId) {
+            return sendError(ws, 'You are not in this room');
+          }
+          const target = typeof data.toId === 'string' ? clients.get(data.toId) : null;
+          if (!target || !room.members.has(data.toId)) {
+            return sendError(ws, 'History target is not in this room');
+          }
+          if (data.type === 'history_chunk' && (typeof data.ciphertext !== 'string' ||
+              data.ciphertext.length > MAX_CIPHERTEXT_LENGTH)) {
+            return sendError(ws, 'History chunk too large or malformed');
+          }
+          return send(target.ws, { ...data, fromId: clientId, toId: undefined });
         }
 
         default:

@@ -520,3 +520,74 @@ test('per-room memory budget evicts the oldest encrypted messages first', async 
     small.close();
   }
 });
+
+test('history_request goes to the owner, or to the oldest online member when the owner is gone', async () => {
+  const owner = await joinAs('Owner');
+  const roomId = await createRoom(owner);
+  send(owner.ws, { type: 'join_room', roomId, publicKey: owner.publicKey });
+  await next(owner.ws, 'room_joined');
+
+  const second = await joinAs('Second');
+  send(second.ws, { type: 'join_room', roomId, publicKey: second.publicKey });
+  await next(second.ws, 'room_joined');
+
+  const newbie = await joinAs('Newbie');
+  send(newbie.ws, { type: 'join_room', roomId, publicKey: newbie.publicKey });
+  await next(newbie.ws, 'room_joined');
+
+  // Owner online: owner answers, nobody else is asked.
+  send(newbie.ws, { type: 'history_request', roomId });
+  const asked = await next(owner.ws, 'history_request');
+  assert.equal(asked.fromId, newbie.clientId);
+  assert.equal(asked.publicKey, newbie.publicKey);
+  await expectNone(second.ws, 'history_request');
+
+  // Owner leaves the room: the oldest remaining online member answers.
+  send(owner.ws, { type: 'leave_room', roomId });
+  send(newbie.ws, { type: 'history_request', roomId });
+  const fallback = await next(second.ws, 'history_request');
+  assert.equal(fallback.fromId, newbie.clientId);
+
+  [owner, second, newbie].forEach((x) => x.ws.close());
+});
+
+test('history_request with nobody else online answers history_unavailable', async () => {
+  const solo = await joinAs('Solo');
+  const roomId = await createRoom(solo);
+  send(solo.ws, { type: 'join_room', roomId, publicKey: solo.publicKey });
+  await next(solo.ws, 'room_joined');
+  send(solo.ws, { type: 'history_request', roomId });
+  assert.equal((await next(solo.ws, 'history_unavailable')).roomId, roomId);
+  solo.ws.close();
+});
+
+test('history frames are routed only to the named member and reject oversized chunks', async () => {
+  const a = await joinAs('Sender');
+  const roomId = await createRoom(a);
+  send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
+  await next(a.ws, 'room_joined');
+  const b = await joinAs('Target');
+  send(b.ws, { type: 'join_room', roomId, publicKey: b.publicKey });
+  await next(b.ws, 'room_joined');
+  const c = await joinAs('Bystander');
+  send(c.ws, { type: 'join_room', roomId, publicKey: c.publicKey });
+  await next(c.ws, 'room_joined');
+
+  send(a.ws, { type: 'history_start', roomId, toId: b.clientId, count: 2 });
+  send(a.ws, { type: 'history_chunk', roomId, toId: b.clientId, seq: 0, iv: b64(12), ciphertext: b64(48), mac: b64(16) });
+  send(a.ws, { type: 'history_end', roomId, toId: b.clientId });
+  const start = await next(b.ws, 'history_start');
+  assert.equal(start.fromId, a.clientId);
+  assert.equal(start.toId, undefined);
+  assert.equal((await next(b.ws, 'history_chunk')).seq, 0);
+  await next(b.ws, 'history_end');
+  await expectNone(c.ws, 'history_chunk');
+
+  send(a.ws, { type: 'history_chunk', roomId, toId: 'nobody', seq: 1, ciphertext: 'AAAA' });
+  assert.match((await next(a.ws, 'error')).message, /not in this room/);
+
+  send(a.ws, { type: 'history_chunk', roomId, toId: b.clientId, seq: 2, ciphertext: 'A'.repeat(19000004) });
+  assert.match((await next(a.ws, 'error')).message, /too large/);
+
+  [a, b, c].forEach((x) => x.ws.close());
+});
