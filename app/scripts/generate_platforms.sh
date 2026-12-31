@@ -47,8 +47,12 @@ if [ -d android ]; then
 // raiseSubprojectCompileSdk: plugins must compile against API 36 (AAR metadata check).
 subprojects {
     afterEvaluate {
-        extensions.findByName("android")?.let { ext ->
-            (ext as? com.android.build.api.dsl.CommonExtension<*, *, *, *, *, *>)?.compileSdk = 36
+        // Reflection on setCompileSdk: works across AGP versions without naming their DSL types.
+        val ext = extensions.findByName("android")
+        if (ext != null) {
+            ext.javaClass.methods
+                .firstOrNull { it.name == "setCompileSdk" && it.parameterCount == 1 }
+                ?.invoke(ext, 36)
         }
     }
 }
