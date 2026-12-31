@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
+import '../theme/palette.dart';
 import '../widgets/app_background.dart';
 import '../widgets/local_address_card.dart';
 import 'config_screen.dart';
@@ -18,7 +19,11 @@ class ConnectingScreen extends StatelessWidget {
     final busy = app.phase == Phase.connecting;
 
     return Scaffold(
-      appBar: AppBar(title: Text(S.t('appTitle'))),
+      appBar: AppBar(
+        flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
+        title: Text(S.t('appTitle')),
+        flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
+      ),
       body: AppBackground(
         child: SafeArea(
           child: Center(

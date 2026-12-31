@@ -68,7 +68,11 @@ class _ConfigScreenState extends State<ConfigScreen> {
     final shownError = _message ?? (app.phase == Phase.failed ? app.error : null);
 
     return Scaffold(
-      appBar: AppBar(title: Text(S.t(widget.isSetup ? 'setupTitle' : 'settingsTitle'))),
+      appBar: AppBar(
+        flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
+        title: Text(S.t(widget.isSetup ? 'setupTitle' : 'settingsTitle')),
+        flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
+      ),
       body: AppBackground(
         child: SafeArea(
           child: Center(

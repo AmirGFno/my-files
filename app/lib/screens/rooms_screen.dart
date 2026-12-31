@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
+import '../theme/palette.dart';
 import '../widgets/app_background.dart';
 import 'chat_screen.dart';
 import 'config_screen.dart';
@@ -92,6 +93,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
