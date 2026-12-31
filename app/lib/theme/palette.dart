@@ -76,31 +76,53 @@ class Palette {
   final Color onAccent;
   final Color glow;
 
-  /// Modern, bright look: purple accent with a sky-blue companion on a soft lavender base.
-  static const purple = Palette(
+  /// Soft and feminine: blush-pink accents with sky-blue companions on a
+  /// powder background. Rounded, gentle shadows.
+  static const bluePink = Palette(
     dark: false,
     fontFamily: null,
-    bg: Color(0xFFF5F3FF),
+    bg: Color(0xFFFFF4F9),
     surface: Color(0xFFFFFFFF),
-    card: Color(0xFFFFFFFF),
-    border: Color(0xFFE4DBFF),
-    accent: Color(0xFF7C3AED),
-    accentSoft: Color(0xFF38BDF8),
-    text: Color(0xFF2E1065),
-    textMuted: Color(0xFF6B5B95),
-    bubbleMine: Color(0xFFEDE9FE),
+    card: Color(0xFFFFFBFD),
+    border: Color(0xFFF8D3E6),
+    accent: Color(0xFFDB5C9B),
+    accentSoft: Color(0xFF7DD3FC),
+    text: Color(0xFF4A1D3F),
+    textMuted: Color(0xFF9A6B88),
+    bubbleMine: Color(0xFFFDE2EF),
     bubbleOther: Color(0xFFFFFFFF),
     danger: Color(0xFFE11D48),
     onAccent: Color(0xFFFFFFFF),
-    glow: Color(0x557C3AED),
+    glow: Color(0x55DB5C9B),
+  );
+
+  /// Plain dark theme in black and white: no colour, high contrast.
+  static const mono = Palette(
+    dark: true,
+    fontFamily: null,
+    bg: Color(0xFF000000),
+    surface: Color(0xFF121212),
+    card: Color(0xFF1A1A1A),
+    border: Color(0xFF3A3A3A),
+    accent: Color(0xFFFFFFFF),
+    accentSoft: Color(0xFFBDBDBD),
+    text: Color(0xFFF5F5F5),
+    textMuted: Color(0xFF9E9E9E),
+    bubbleMine: Color(0xFF2C2C2C),
+    bubbleOther: Color(0xFF161616),
+    danger: Color(0xFFFF5252),
+    onAccent: Color(0xFF000000),
+    glow: Color(0x33FFFFFF),
   );
 
   static Palette of(String theme) {
     switch (theme) {
       case 'hacker':
         return hacker;
-      case 'purple':
-        return purple;
+      case 'bluepink':
+        return bluePink;
+      case 'mono':
+        return mono;
       default:
         return clean;
     }

@@ -110,7 +110,8 @@ class _ConfigScreenState extends State<ConfigScreen> {
                         segments: [
                           ButtonSegment(value: 'hacker', label: Text(S.t('themeHacker')), icon: const Icon(Icons.terminal)),
                           ButtonSegment(value: 'clean', label: Text(S.t('themeClean')), icon: const Icon(Icons.wb_sunny_outlined)),
-                          ButtonSegment(value: 'purple', label: Text(S.t('themePurple')), icon: const Icon(Icons.auto_awesome)),
+                          ButtonSegment(value: 'bluepink', label: Text(S.t('themeBluePink')), icon: const Icon(Icons.favorite_outline)),
+                          ButtonSegment(value: 'mono', label: Text(S.t('themeMono')), icon: const Icon(Icons.contrast)),
                         ],
                         selected: {app.theme},
                         onSelectionChanged: (selection) {
