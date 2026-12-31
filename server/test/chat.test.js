@@ -574,7 +574,7 @@ test('history frames are routed only to the named member and reject oversized ch
   await next(c.ws, 'room_joined');
 
   send(a.ws, { type: 'history_start', roomId, toId: b.clientId, count: 2 });
-  send(a.ws, { type: 'history_chunk', roomId, toId: b.clientId, seq: 0, iv: b64(12), ciphertext: b64(48), mac: b64(16) });
+  send(a.ws, { type: 'history_chunk', roomId, toId: b.clientId, seq: 0, records: [{ id: 'h1', ciphertext: b64(48), iv: b64(12), mac: b64(16) }] });
   send(a.ws, { type: 'history_end', roomId, toId: b.clientId });
   const start = await next(b.ws, 'history_start');
   assert.equal(start.fromId, a.clientId);
@@ -583,11 +583,19 @@ test('history frames are routed only to the named member and reject oversized ch
   await next(b.ws, 'history_end');
   await expectNone(c.ws, 'history_chunk');
 
-  send(a.ws, { type: 'history_chunk', roomId, toId: 'nobody', seq: 1, ciphertext: 'AAAA' });
+  send(a.ws, { type: 'history_chunk', roomId, toId: 'nobody', seq: 1, records: [] });
   assert.match((await next(a.ws, 'error')).message, /not in this room/);
 
-  send(a.ws, { type: 'history_chunk', roomId, toId: b.clientId, seq: 2, ciphertext: 'A'.repeat(19000004) });
+  send(a.ws, { type: 'history_chunk', roomId, toId: b.clientId, seq: 2, records: [{ id: 'big', ciphertext: 'A'.repeat(19000004) }] });
   assert.match((await next(a.ws, 'error')).message, /too large/);
+
+  send(a.ws, { type: 'history_chunk', roomId, toId: b.clientId, seq: 3, ciphertext: 'AAAA' });
+  assert.match((await next(a.ws, 'error')).message, /malformed/);
+
+  // Many records whose total is over the chunk limit are refused as a whole.
+  const big = Array.from({ length: 2 }, (_, i) => ({ id: `r${i}`, ciphertext: 'A'.repeat(15000000) }));
+  send(a.ws, { type: 'history_chunk', roomId, toId: b.clientId, seq: 4, records: big });
+  assert.match((await next(a.ws, 'error')).message, /chunk too large/);
 
   [a, b, c].forEach((x) => x.ws.close());
 });

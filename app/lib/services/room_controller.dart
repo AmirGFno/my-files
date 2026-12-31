@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../i18n/strings.dart';
 import '../models/chat_item.dart';
 import 'crypto_service.dart';
+import 'local_store.dart';
 import 'ws_service.dart';
 
 /// Whether this device has the room key yet.
@@ -25,8 +26,11 @@ const Duration kKeyTimeout = Duration(seconds: 15);
 /// Seconds to wait for the host to echo our own message back.
 const Duration kSendTimeout = Duration(seconds: 10);
 
-/// Same cap as the host keeps.
-const int kMaxMessages = 100;
+/// Seconds to wait for another member to start sending the history.
+const Duration kHistoryTimeout = Duration(seconds: 20);
+
+/// Target size of one history chunk (encrypted characters, before JSON framing).
+const int kHistoryChunkChars = 512 * 1024;
 
 /// Largest file that can be sent (before encryption).
 const int kMaxFileBytes = 10 * 1024 * 1024;
@@ -56,28 +60,55 @@ class RoomMember {
 
 /// A one-off notice for the chat screen (snackbar), optionally closing the room.
 class RoomEvent {
-  const RoomEvent(this.message, {this.roomClosed = false});
+  const RoomEvent(this.message, {this.roomClosed = false, this.historyPrompt = false});
 
   final String message;
   final bool roomClosed;
+
+  /// Asks the user whether to fetch older messages from another member.
+  final bool historyPrompt;
+}
+
+/// One room key this device holds. [b64] is the saved form.
+class _KeyEntry {
+  _KeyEntry(this.key, this.b64);
+
+  final SecretKey key;
+  final String b64;
+}
+
+/// State of a history download that has started.
+class _IncomingHistory {
+  _IncomingHistory(this.expectedChunks);
+
+  final int expectedChunks;
+  final Set<int> seen = {};
 }
 
 /// Chat state and end-to-end encryption logic for one open room.
 ///
-/// Flow: join_room -> room_joined. If nobody else holds the key (keyHolderId
-/// is null) this device creates it at once. Otherwise it waits for a
-/// wrapped_key from the holder, and can ask again with key_request.
+/// Flow: load saved keys and history -> join_room -> room_joined. If nobody
+/// else holds the key (keyHolderId is null) this device creates it, unless a
+/// saved key exists. Otherwise it waits for a wrapped_key from a holder, and
+/// can ask again with key_request.
 ///
-/// The room key exists only in this object's memory. It is dropped when the
-/// user leaves or the room is deleted.
+/// Keys and history are kept on this device (see LocalStore). Leaving the
+/// screen only drops the keys from memory; they stay saved. Keys are removed
+/// only when the room is deleted or this device is removed from it.
 class RoomController extends ChangeNotifier {
-  RoomController({required this.ws, required this.crypto, required this.roomId}) {
+  RoomController({
+    required this.ws,
+    required this.crypto,
+    required this.store,
+    required this.roomId,
+  }) {
     _sub = ws.messages.listen(_onMessage);
-    _sendJoin();
+    _init();
   }
 
   final WsService ws;
   final CryptoService crypto;
+  final LocalStore store;
   final String roomId;
 
   final Map<String, RoomMember> members = {};
@@ -96,8 +127,16 @@ class RoomController extends ChangeNotifier {
   StreamSubscription<Map<String, dynamic>>? _sub;
   Timer? _joinTimer;
   Timer? _keyTimeout;
+  Timer? _historyTimer;
   final Map<String, Timer> _sendTimers = {};
-  SecretKey? _roomKey;
+  /// Every room key this device holds. The first one is used for sending;
+  /// all of them are tried when decrypting, so older messages still open.
+  final List<_KeyEntry> _keys = [];
+  /// Ids of messages already known (in memory or saved), to avoid duplicates.
+  final Set<String> _ids = {};
+  bool _historyRequested = false;
+  int _historyRetries = 0;
+  _IncomingHistory? _incoming;
   bool _disposed = false;
 
   Stream<RoomEvent> get events => _events.stream;
@@ -106,10 +145,34 @@ class RoomController extends ChangeNotifier {
 
   bool get joined => joinState == JoinState.joined;
 
-  bool get canSend => joined && !closed && keyState == KeyState.ready && _roomKey != null;
+  bool get hasKey => _keys.isNotEmpty;
+
+  bool get canSend => joined && !closed && keyState == KeyState.ready && hasKey;
 
   /// Member count including this device; never below one once joined.
   int get memberCount => members.isEmpty ? (joined ? 1 : 0) : members.length;
+
+  SecretKey? get _primary => _keys.isEmpty ? null : _keys.first.key;
+
+  // -------------------------------------------------------------- startup
+
+  /// Loads saved keys and history, then joins. Runs before join_room, so a
+  /// device with stored messages shows them at once and never loses its key.
+  Future<void> _init() async {
+    try {
+      for (final raw in await store.readRoomKeys(roomId)) {
+        _keys.add(_KeyEntry(SecretKey(base64Decode(raw)), raw));
+      }
+      final saved = await store.readRecords(roomId);
+      if (_disposed) return;
+      await _merge(_parseRecords(saved), persist: false);
+    } catch (_) {
+      // Storage problems must not block joining: the chat starts empty.
+    }
+    if (_disposed) return;
+    if (hasKey) keyState = KeyState.ready;
+    _sendJoin();
+  }
 
   // ---------------------------------------------------------------- join
 
@@ -180,6 +243,16 @@ class RoomController extends ChangeNotifier {
         _changed();
       case 'member_kicked':
         _onKicked(msg);
+      case 'history_request':
+        _serveHistory(msg);
+      case 'history_unavailable':
+        _onHistoryUnavailable();
+      case 'history_start':
+        _onHistoryStart(msg);
+      case 'history_chunk':
+        _onHistoryChunk(msg);
+      case 'history_end':
+        _onHistoryEnd(msg);
     }
   }
 
@@ -202,13 +275,11 @@ class RoomController extends ChangeNotifier {
         members[me] = RoomMember(clientId: me, name: '', publicKey: crypto.publicKeyB64);
       }
 
-      final rawHistory = msg['history'];
-      final history = rawHistory is List
-          ? rawHistory.whereType<Map>().map((m) => ChatItem.fromJson(m.cast<String, dynamic>())).toList()
-          : <ChatItem>[];
-      messages
-        ..clear()
-        ..addAll(history);
+      final history = _parseRecords(msg['history']);
+      // Messages the host still holds that this device has never seen: they
+      // arrived while we were away. That is the signal to offer a sync.
+      final missing = history.any((item) => !_ids.contains(item.id));
+      await _merge(history, persist: true);
 
       final roomName = msg['name'];
       if (roomName is String && roomName.isNotEmpty) name = roomName;
@@ -219,12 +290,15 @@ class RoomController extends ChangeNotifier {
 
       final keyHolderId = msg['keyHolderId'] as String?;
       if (keyHolderId == null) {
-        // Nobody else holds the key: this device creates it right away.
+        // Nobody else holds the key. Use the saved one, or create a new one.
         await _createKey();
-      } else if (_roomKey == null) {
+      } else if (!hasKey) {
         _awaitKey();
       }
-      await _decryptPending();
+
+      if (missing && members.length > 1) {
+        _emit(const RoomEvent('', historyPrompt: true));
+      }
     } catch (_) {
       _failJoin(S.t('joinFailed'));
       return;
@@ -238,8 +312,8 @@ class RoomController extends ChangeNotifier {
     final member = RoomMember.fromJson(raw.cast<String, dynamic>());
     members[member.clientId] = member;
     _changed();
-    // The designated holder (the oldest member) shares the room key with the newcomer.
-    if (msg['keyHolderId'] == selfId && _roomKey != null) {
+    // The designated holder (the oldest member) shares the room keys with the newcomer.
+    if (msg['keyHolderId'] == selfId && hasKey) {
       _wrapFor(member);
     }
   }
@@ -264,8 +338,23 @@ class RoomController extends ChangeNotifier {
 
   // ------------------------------------------------------------ key flow
 
+  /// Adds a key if this device does not hold it yet. Saves the list.
+  Future<bool> _addKey(SecretKey key) async {
+    final b64 = base64Encode(await key.extractBytes());
+    if (_keys.any((entry) => entry.b64 == b64)) return false;
+    _keys.add(_KeyEntry(key, b64));
+    try {
+      await store.writeRoomKeys(roomId, _keys.map((entry) => entry.b64).toList());
+    } catch (_) {
+      // The key still works in memory for this session.
+    }
+    return true;
+  }
+
   Future<void> _createKey() async {
-    _roomKey ??= await crypto.newRoomKey();
+    if (!hasKey) {
+      await _addKey(await crypto.newRoomKey());
+    }
     _keyTimeout?.cancel();
     keyState = KeyState.ready;
   }
@@ -285,7 +374,7 @@ class RoomController extends ChangeNotifier {
   /// Asks the other members to send the room key again (retry button).
   /// When this device is alone, it creates the key itself.
   void retryKeyExchange() {
-    if (closed || !joined || _roomKey != null) return;
+    if (closed || !joined || hasKey) return;
     if (members.length <= 1) {
       _createKey().then((_) => _changed());
       return;
@@ -295,10 +384,17 @@ class RoomController extends ChangeNotifier {
     _changed();
   }
 
-  /// Another member asked for the key: wrap it for them if we hold it.
+  /// For messages that show "needs an older key": asks the other members to
+  /// send every room key they hold. Returns false when nobody else is here.
+  bool requestKeyAgain() {
+    if (closed || !joined || members.length <= 1) return false;
+    return ws.send({'type': 'key_request', 'roomId': roomId});
+  }
+
+  /// Another member asked for the keys: wrap each one for them if we hold any.
   void _onKeyRequest(Map<String, dynamic> msg) {
     final requester = msg['fromId'] as String?;
-    if (requester == null || requester == selfId || _roomKey == null) return;
+    if (requester == null || requester == selfId || !hasKey) return;
     final known = members[requester];
     final publicKey = known?.publicKey ?? msg['publicKey'] as String?;
     if (publicKey == null) return;
@@ -306,38 +402,39 @@ class RoomController extends ChangeNotifier {
   }
 
   Future<void> _wrapFor(RoomMember member) async {
-    final key = _roomKey;
     final me = selfId;
-    if (key == null || me == null) return;
-    try {
-      final wrapped = await crypto.wrapRoomKey(
-        roomKey: key,
-        roomId: roomId,
-        fromId: me,
-        toId: member.clientId,
-        toPublicKey: member.publicKey,
-      );
-      ws.send({
-        'type': 'wrapped_key',
-        'roomId': roomId,
-        'toId': member.clientId,
-        'iv': wrapped.iv,
-        'ciphertext': wrapped.ciphertext,
-        'mac': wrapped.mac,
-      });
-    } catch (_) {
-      _emit(RoomEvent(S.t('keyShareFailed')));
+    if (me == null) return;
+    for (final entry in List<_KeyEntry>.of(_keys)) {
+      try {
+        final wrapped = await crypto.wrapRoomKey(
+          roomKey: entry.key,
+          roomId: roomId,
+          fromId: me,
+          toId: member.clientId,
+          toPublicKey: member.publicKey,
+        );
+        ws.send({
+          'type': 'wrapped_key',
+          'roomId': roomId,
+          'toId': member.clientId,
+          'iv': wrapped.iv,
+          'ciphertext': wrapped.ciphertext,
+          'mac': wrapped.mac,
+        });
+      } catch (_) {
+        _emit(RoomEvent(S.t('keyShareFailed')));
+      }
     }
   }
 
   Future<void> _onWrappedKey(Map<String, dynamic> msg) async {
     final fromId = msg['fromId'] as String?;
-    if (_roomKey != null || msg['toId'] != selfId || fromId == null) return;
+    if (msg['toId'] != selfId || fromId == null) return;
     final sender = members[fromId];
     final me = selfId;
     if (sender == null || me == null) return;
     try {
-      _roomKey = await crypto.unwrapRoomKey(
+      final key = await crypto.unwrapRoomKey(
         roomId: roomId,
         fromId: fromId,
         toId: me,
@@ -346,8 +443,14 @@ class RoomController extends ChangeNotifier {
         ciphertext: msg['ciphertext'] as String,
         mac: msg['mac'] as String,
       );
+      // A key we already hold changes nothing.
+      if (!await _addKey(key)) return;
       _keyTimeout?.cancel();
       keyState = KeyState.ready;
+      // Messages that failed with the old keys get another try with the new one.
+      for (final item in messages) {
+        if (item.state == ItemState.failed) item.state = ItemState.pending;
+      }
       await _decryptPending();
     } catch (_) {
       // Wrong or forged key: keep waiting, another member may send a valid one.
@@ -358,48 +461,81 @@ class RoomController extends ChangeNotifier {
 
   // ------------------------------------------------------------ chat items
 
+  List<ChatItem> _parseRecords(Object? raw) {
+    if (raw is! List) return <ChatItem>[];
+    final out = <ChatItem>[];
+    for (final record in raw) {
+      if (record is! Map) continue;
+      try {
+        out.add(ChatItem.fromJson(record.cast<String, dynamic>()));
+      } catch (_) {
+        // Malformed record: skip it.
+      }
+    }
+    return out;
+  }
+
+  /// Adds items this device has not seen yet, keeps the list in time order,
+  /// saves the new ones when [persist] is set, and decrypts what it can.
+  Future<void> _merge(Iterable<ChatItem> incoming, {required bool persist}) async {
+    final fresh = <ChatItem>[];
+    for (final item in incoming) {
+      if (_ids.add(item.id)) fresh.add(item);
+    }
+    if (fresh.isEmpty) return;
+    messages.addAll(fresh);
+    messages.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    if (persist) await _save(fresh);
+    await _decryptPending();
+  }
+
+  Future<void> _save(Iterable<ChatItem> items) {
+    final records = items.map((item) => item.toJson()).toList();
+    return store.appendRecords(roomId, records).catchError((_) {});
+  }
+
   void _onIncoming(Map<String, dynamic> msg) {
     final item = ChatItem.fromJson(msg);
-    // Our own message comes back as an echo: mark it delivered instead of adding it twice.
+    // Our own message comes back as an echo: mark it delivered and keep it locally.
     final index = messages.indexWhere((m) => m.id == item.id);
     if (index >= 0) {
-      messages[index].sendStatus = SendStatus.sent;
-      _sendTimers.remove(item.id)?.cancel();
-      _changed();
+      final mine = messages[index];
+      if (mine.sendStatus != null) {
+        mine.sendStatus = SendStatus.sent;
+        _sendTimers.remove(item.id)?.cancel();
+        _save([mine]);
+        _changed();
+      }
       return;
     }
-    messages.add(item);
-    if (messages.length > kMaxMessages) {
-      messages.removeRange(0, messages.length - kMaxMessages);
-    }
-    if (_roomKey != null) {
-      _decrypt(item).then((_) => _changed());
-    } else {
-      _changed();
-    }
+    _merge([item], persist: true).then((_) => _changed());
   }
 
   Future<void> _decrypt(ChatItem item) async {
-    final key = _roomKey;
-    if (key == null) return;
-    try {
-      final plain = await crypto.decryptMessage(
-        roomKey: key,
-        roomId: roomId,
-        senderId: item.senderId,
-        timestamp: item.timestamp,
-        iv: item.iv,
-        ciphertext: item.ciphertext,
-        mac: item.mac,
-      );
-      _applyPlain(item, plain);
-      item.state = ItemState.ready;
-    } catch (_) {
-      item.state = ItemState.failed;
+    // Without any key the item stays pending until one arrives.
+    if (!hasKey) return;
+    for (final entry in List<_KeyEntry>.of(_keys)) {
+      try {
+        final plain = await crypto.decryptMessage(
+          roomKey: entry.key,
+          roomId: roomId,
+          senderId: item.senderId,
+          timestamp: item.timestamp,
+          iv: item.iv,
+          ciphertext: item.ciphertext,
+          mac: item.mac,
+        );
+        _applyPlain(item, plain);
+        item.state = ItemState.ready;
+        return;
+      } catch (_) {
+        // Not this key: try the next one.
+      }
     }
+    item.state = ItemState.failed;
   }
 
-  /// Plaintext envelope: `{"v":1,"text":...,"replyTo":{...}}`. Older plain
+  /// Plaintext envelope: `{\"v\":1,\"text\":...,\"replyTo\":{...}}`. Older plain
   /// text (no envelope) is shown as it is.
   void _applyPlain(ChatItem item, String plain) {
     try {
@@ -467,7 +603,7 @@ class RoomController extends ChangeNotifier {
     String? text,
     FileRef? file,
   }) async {
-    final key = _roomKey;
+    final key = _primary;
     final me = selfId;
     if (!canSend || key == null || me == null) return;
 
@@ -500,6 +636,7 @@ class RoomController extends ChangeNotifier {
       ..replyTo = replyTo
       ..sendStatus = SendStatus.sending;
     messages.add(item);
+    _ids.add(id);
 
     final sent = ws.send({
       'type': 'message',
@@ -523,23 +660,167 @@ class RoomController extends ChangeNotifier {
     _changed();
   }
 
-  /// Tells the host we are leaving and drops the room key.
+  // ------------------------------------------------------------ history
+
+  /// Asks one other member to send the room history. Returns false when this
+  /// device cannot ask (not joined, or nobody else is in the room).
+  bool requestHistory() {
+    if (closed || !joined || members.length <= 1) return false;
+    _historyRetries = 0;
+    return _sendHistoryRequest();
+  }
+
+  bool _sendHistoryRequest() {
+    _historyRequested = true;
+    _incoming = null;
+    _historyTimer?.cancel();
+    _historyTimer = Timer(kHistoryTimeout, () {
+      if (_historyRequested && _incoming == null) {
+        _historyRequested = false;
+        _emit(RoomEvent(S.t('historyNoResponse')));
+      }
+    });
+    final sent = ws.send({'type': 'history_request', 'roomId': roomId});
+    if (!sent) {
+      _historyRequested = false;
+      _historyTimer?.cancel();
+    }
+    return sent;
+  }
+
+  /// Another member asked for the history. The records are already encrypted
+  /// with the room key, so they are sent as they are, in chunks. The host
+  /// relays them only to the member named in toId.
+  Future<void> _serveHistory(Map<String, dynamic> msg) async {
+    final to = msg['fromId'] as String?;
+    if (to == null || to == selfId || !joined || closed) return;
+    List<Map<String, dynamic>> records = const [];
+    try {
+      records = await store.readRecords(roomId);
+    } catch (_) {
+      return;
+    }
+    final batches = _batch(records);
+    ws.send({'type': 'history_start', 'roomId': roomId, 'toId': to, 'chunks': batches.length});
+    for (var i = 0; i < batches.length; i++) {
+      ws.send({
+        'type': 'history_chunk',
+        'roomId': roomId,
+        'toId': to,
+        'seq': i,
+        'records': batches[i],
+      });
+    }
+    ws.send({'type': 'history_end', 'roomId': roomId, 'toId': to, 'chunks': batches.length});
+  }
+
+  /// Splits records into chunks of about [kHistoryChunkChars]. A single large
+  /// file record may make a chunk larger on its own.
+  List<List<Map<String, dynamic>>> _batch(List<Map<String, dynamic>> records) {
+    final batches = <List<Map<String, dynamic>>>[];
+    var current = <Map<String, dynamic>>[];
+    var size = 0;
+    for (final record in records) {
+      final length = (record['ciphertext'] as String?)?.length ?? 0;
+      if (current.isNotEmpty && size + length > kHistoryChunkChars) {
+        batches.add(current);
+        current = <Map<String, dynamic>>[];
+        size = 0;
+      }
+      current.add(record);
+      size += length;
+    }
+    if (current.isNotEmpty) batches.add(current);
+    return batches;
+  }
+
+  void _onHistoryUnavailable() {
+    if (!_historyRequested) return;
+    _historyRequested = false;
+    _historyTimer?.cancel();
+    _emit(RoomEvent(S.t('historyUnavailable')));
+  }
+
+  void _onHistoryStart(Map<String, dynamic> msg) {
+    // Only history we asked for is accepted.
+    if (!_historyRequested) return;
+    _historyTimer?.cancel();
+    final chunks = msg['chunks'];
+    _incoming = _IncomingHistory(chunks is int ? chunks : 0);
+  }
+
+  Future<void> _onHistoryChunk(Map<String, dynamic> msg) async {
+    final session = _incoming;
+    if (session == null) return;
+    final seq = msg['seq'];
+    if (seq is int) session.seen.add(seq);
+    await _merge(_parseRecords(msg['records']), persist: true);
+    _changed();
+  }
+
+  void _onHistoryEnd(Map<String, dynamic> msg) {
+    final session = _incoming;
+    if (session == null) return;
+    _incoming = null;
+    _historyRequested = false;
+    if (session.seen.length >= session.expectedChunks) {
+      _historyRetries = 0;
+      _emit(RoomEvent(S.t('historySynced')));
+      return;
+    }
+    // Some chunks did not arrive: ask once more. Saved records are not duplicated.
+    if (_historyRetries < 1) {
+      _historyRetries++;
+      _sendHistoryRequest();
+      return;
+    }
+    _emit(RoomEvent(S.t('historyIncomplete')));
+  }
+
+  /// Deletes this room's history from this device. Keys stay, so the room
+  /// still opens later. Nothing is sent to the host or to other members.
+  Future<void> clearLocalHistory() async {
+    _ids.clear();
+    messages.clear();
+    _incoming = null;
+    _historyRequested = false;
+    _historyTimer?.cancel();
+    _changed();
+    try {
+      await store.clearHistory(roomId);
+    } catch (_) {
+      // Nothing saved yet, or the file is busy: the memory copy is already cleared.
+    }
+  }
+
+  // ------------------------------------------------------------ leaving
+
+  /// Tells the host we are leaving and drops the keys from memory.
+  /// Saved keys stay on this device.
   void leave() {
     if (joined && !closed) {
       ws.send({'type': 'leave_room', 'roomId': roomId});
     }
     closed = true;
-    _roomKey = null;
+    _keys.clear();
+  }
+
+  /// Removes the room's keys and history from this device.
+  void _forgetRoom() {
+    _keys.clear();
+    store.deleteRoom(roomId).catchError((_) {});
   }
 
   void _close() {
     closed = true;
-    _roomKey = null;
+    _forgetRoom();
     _keyTimeout?.cancel();
     _joinTimer?.cancel();
+    _historyTimer?.cancel();
     _cancelSendTimers();
     members.clear();
     messages.clear();
+    _ids.clear();
     _emit(RoomEvent(S.t('roomClosed'), roomClosed: true));
     _changed();
   }
@@ -547,12 +828,14 @@ class RoomController extends ChangeNotifier {
   /// This device was removed from the room by its owner.
   void _kicked() {
     closed = true;
-    _roomKey = null;
+    _forgetRoom();
     _keyTimeout?.cancel();
     _joinTimer?.cancel();
+    _historyTimer?.cancel();
     _cancelSendTimers();
     members.clear();
     messages.clear();
+    _ids.clear();
     _emit(RoomEvent(S.t('youWereRemoved'), roomClosed: true));
     _changed();
   }
@@ -580,7 +863,7 @@ class RoomController extends ChangeNotifier {
     if (sent) {
       // Nothing to tell the host on leave any more.
       closed = true;
-      _roomKey = null;
+      _forgetRoom();
       _changed();
     }
     return sent;
@@ -611,9 +894,10 @@ class RoomController extends ChangeNotifier {
     _disposed = true;
     _keyTimeout?.cancel();
     _joinTimer?.cancel();
+    _historyTimer?.cancel();
     _cancelSendTimers();
     _sub?.cancel();
-    _roomKey = null;
+    _keys.clear();
     _events.close();
     super.dispose();
   }

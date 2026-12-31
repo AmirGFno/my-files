@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../i18n/strings.dart';
 import '../services/crypto_service.dart';
 import '../services/local_host.dart';
+import '../services/local_store.dart';
 import '../services/settings_store.dart';
 import '../services/ws_service.dart';
 import '../theme/palette.dart';
@@ -35,6 +36,8 @@ class AppScope extends InheritedNotifier<AppController> {
 class AppController extends ChangeNotifier {
   final WsService ws = WsService();
   final CryptoService crypto = CryptoService();
+  /// Room keys and local history on this device.
+  final LocalStore store = LocalStore();
   final LocalHost localHost = LocalHost();
   final SettingsStore _store = SettingsStore();
 

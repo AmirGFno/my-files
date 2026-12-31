@@ -114,6 +114,38 @@ class S {
       'en': 'Key exchange timed out. Tap retry.',
     },
     'waitingKey': {'fa': 'در انتظار کلید...', 'en': 'Waiting for key...'},
+    'historyPromptBody': {
+      'fa': 'تاریخچه چت‌های قبلی را می‌خواهید ببینید؟',
+      'en': 'Do you want to see the earlier chat history?',
+    },
+    'historyYes': {'fa': 'بله', 'en': 'Yes'},
+    'historyNo': {'fa': 'خیر', 'en': 'No'},
+    'requestHistory': {'fa': 'درخواست تاریخچه', 'en': 'Request history'},
+    'clearLocalHistory': {'fa': 'پاک کردن تاریخچه محلی', 'en': 'Clear local history'},
+    'clearLocalHistoryConfirm': {
+      'fa': 'تاریخچه این روم فقط از همین دستگاه پاک می‌شود. کلید روم می‌ماند و چیزی به سرور یا اعضا ارسال نمی‌شود.',
+      'en': 'This room\'s history is removed from this device only. The room key stays, and nothing is sent to the server or members.',
+    },
+    'historyCleared': {'fa': 'تاریخچه محلی پاک شد.', 'en': 'Local history cleared.'},
+    'historyUnavailable': {
+      'fa': 'هیچ عضو آنلاین دیگری برای ارسال تاریخچه نیست.',
+      'en': 'No other member is online to send the history.',
+    },
+    'historyNoResponse': {
+      'fa': 'عضو پاسخ‌دهنده جواب نداد. دوباره تلاش کنید.',
+      'en': 'The member did not respond. Try again.',
+    },
+    'historySynced': {'fa': 'تاریخچه دریافت و ذخیره شد.', 'en': 'History received and saved.'},
+    'historyIncomplete': {'fa': 'بخشی از تاریخچه دریافت نشد.', 'en': 'Part of the history was not received.'},
+    'needOldKey': {
+      'fa': 'برای رمزگشایی این پیام به کلید قدیمی روم نیاز است.',
+      'en': 'This message needs an older room key to decrypt.',
+    },
+    'requestKeyAgain': {'fa': 'درخواست کلید مجدد', 'en': 'Request key again'},
+    'keyNoOneOnline': {
+      'fa': 'هیچ عضو دیگری برای ارسال کلید آنلاین نیست.',
+      'en': 'No other member is online to send the key.',
+    },
     'cannotDecrypt': {'fa': 'رمزگشایی ممکن نیست', 'en': 'Cannot decrypt'},
     'encrypted': {'fa': 'رمزنگاری سرتاسری', 'en': 'End-to-end encrypted'},
     'roomClosed': {'fa': 'این روم بسته شد.', 'en': 'This room was closed.'},

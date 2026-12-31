@@ -112,6 +112,24 @@ class _RoomsScreenState extends State<RoomsScreen> {
         );
         if (ok == true) {
           _app.ws.send({'type': 'delete_room', 'roomId': id, 'ownerToken': token});
+          await _app.store.deleteRoom(id);
+        }
+      case 'clearHistory':
+        final clear = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            content: Text(S.t('clearLocalHistoryConfirm')),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: Text(S.t('cancel'))),
+              FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(S.t('clearLocalHistory'))),
+            ],
+          ),
+        );
+        if (clear == true) {
+          await _app.store.clearHistory(id);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(S.t('historyCleared'))));
+          }
         }
     }
   }
@@ -214,6 +232,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
                               PopupMenuItem(value: 'open', child: Text(S.t('menuOpen'))),
                               if (_app.ws.ownerTokens.containsKey(room['id']))
                                 PopupMenuItem(value: 'rename', child: Text(S.t('renameRoom'))),
+                              PopupMenuItem(value: 'clearHistory', child: Text(S.t('clearLocalHistory'))),
                               if (_app.ws.ownerTokens.containsKey(room['id']))
                                 PopupMenuItem(value: 'delete', child: Text(S.t('deleteRoom'))),
                             ],
