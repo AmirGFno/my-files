@@ -122,16 +122,22 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _pickFile() async {
     if (_busy || !_room.canSend) return;
-    final result = await FilePicker.platform.pickFiles(withData: true, type: FileType.any);
-    if (result == null || result.files.isEmpty || !mounted) return;
-    final picked = result.files.single;
-    final bytes = picked.bytes;
-    if (picked.size > kMaxFileBytes || (bytes != null && bytes.length > kMaxFileBytes)) {
+    final picked = await FilePicker.pickFile(type: FileType.any);
+    if (picked == null || !mounted) return;
+    // Check the size before reading the file into memory.
+    if (await picked.length() > kMaxFileBytes) {
       _snack(S.t('fileTooLarge'));
       return;
     }
-    if (bytes == null) {
+    final Uint8List bytes;
+    try {
+      bytes = await picked.readAsBytes();
+    } catch (_) {
       _snack(S.t('fileReadFailed'));
+      return;
+    }
+    if (bytes.length > kMaxFileBytes) {
+      _snack(S.t('fileTooLarge'));
       return;
     }
     final reply = _replyTo;
@@ -309,12 +315,13 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _saveFile(FileRef file) async {
     try {
-      final path = await FilePicker.platform.saveFile(
+      final saved = await FilePicker.saveFile(
         dialogTitle: S.t('saveFile'),
         fileName: file.name,
         bytes: file.bytes,
+        mimeType: file.mime,
       );
-      if (path != null) _snack(S.t('fileSaved'));
+      if (saved != null) _snack(S.t('fileSaved'));
     } catch (_) {
       _snack(S.t('fileSaveFailed'));
     }
