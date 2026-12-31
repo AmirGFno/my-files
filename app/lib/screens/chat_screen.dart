@@ -176,10 +176,12 @@ class _ChatScreenState extends State<ChatScreen> {
                         minLines: 1,
                         maxLines: 4,
                         maxLength: 1000,
-                        counterText: '',
                         textInputAction: TextInputAction.send,
                         onSubmitted: (_) => _send(),
-                        decoration: InputDecoration(hintText: S.t('typeMessage')),
+                        decoration: InputDecoration(
+                          hintText: S.t('typeMessage'),
+                          counterText: '',
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -260,7 +262,7 @@ class _Bubble extends StatelessWidget {
     );
 
     return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
+      tween: Tween<double>(begin: 0, end: 1),
       duration: const Duration(milliseconds: 260),
       curve: Curves.easeOutCubic,
       builder: (context, value, child) {

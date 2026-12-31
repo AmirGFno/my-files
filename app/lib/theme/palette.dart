@@ -88,7 +88,8 @@ class Palette {
       surface: surface,
       onSurface: text,
     );
-    final base = dark ? Typography.whiteMountainView : Typography.blackMountainView;
+    final typography = Typography.material2021();
+    final base = dark ? typography.white : typography.black;
     final textTheme = base.apply(
       fontFamily: fontFamily,
       // Persian glyphs are missing from JetBrains Mono; fall back to system fonts.
