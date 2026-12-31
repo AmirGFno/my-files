@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -122,17 +123,21 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _pickFile() async {
     if (_busy || !_room.canSend) return;
-    final picked = await FilePicker.pickFile(type: FileType.any);
-    if (picked == null || !mounted) return;
+    final result = await FilePicker.pickFiles(type: FileType.any);
+    if (result == null || result.files.isEmpty || !mounted) return;
+    final picked = result.files.single;
     // Check the size before reading the file into memory.
-    if (await picked.length() > kMaxFileBytes) {
+    if (picked.size > kMaxFileBytes) {
       _snack(S.t('fileTooLarge'));
       return;
     }
-    final Uint8List bytes;
+    final Uint8List? bytes;
     try {
-      bytes = await picked.readAsBytes();
+      bytes = picked.bytes ?? (picked.path == null ? null : await File(picked.path!).readAsBytes());
     } catch (_) {
+      bytes = null;
+    }
+    if (bytes == null) {
       _snack(S.t('fileReadFailed'));
       return;
     }
@@ -319,7 +324,6 @@ class _ChatScreenState extends State<ChatScreen> {
         dialogTitle: S.t('saveFile'),
         fileName: file.name,
         bytes: file.bytes,
-        mimeType: file.mime,
       );
       if (saved != null) _snack(S.t('fileSaved'));
     } catch (_) {
