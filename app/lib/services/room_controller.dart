@@ -216,14 +216,6 @@ class RoomController extends ChangeNotifier {
 
   String? get selfId => ws.clientId;
 
-  /// True when [item] was written by this device. Uses the permanent code when
-  /// the message has one (so it survives restarts); older messages fall back to
-  /// the session id, which is only valid in the session that sent them.
-  bool isMine(ChatItem item) {
-    final code = ws.userCode;
-    if (item.senderCode != null && code != null) return item.senderCode == code;
-    return item.senderId == selfId;
-  }
 
   bool get joined => joinState == JoinState.joined;
 
