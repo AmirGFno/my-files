@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
+import '../models/room_icons.dart';
+import '../models/room_list_diff.dart';
 import '../theme/palette.dart';
 import '../widgets/app_background.dart';
 import '../widgets/window_controls.dart';
@@ -18,11 +20,22 @@ class RoomsScreen extends StatefulWidget {
   State<RoomsScreen> createState() => _RoomsScreenState();
 }
 
-class _RoomsScreenState extends State<RoomsScreen> {
+class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
+  /// How often the list asks the host for its rooms while the screen is shown.
+  static const _refreshEvery = Duration(seconds: 5);
+
   List<Map<String, dynamic>> _rooms = [];
   StreamSubscription<Map<String, dynamic>>? _sub;
+  Timer? _timer;
   late final AppController _app;
   bool _started = false;
+  bool _visible = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
 
   @override
   void didChangeDependencies() {
@@ -32,10 +45,44 @@ class _RoomsScreenState extends State<RoomsScreen> {
     _app = AppScope.read(context);
     _sub = _app.ws.messages.listen(_onMessage);
     _refresh();
+    _startTimer();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Stop polling while the app is in the background.
+    _visible = state == AppLifecycleState.resumed;
+    _visible ? _startTimer() : _stopTimer();
+  }
+
+  /// Polls the host only while this screen is the visible route.
+  void _startTimer() {
+    _timer?.cancel();
+    _timer = null;
+    if (!mounted || !_visible) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    _timer = Timer.periodic(_refreshEvery, (_) => _tick());
+  }
+
+  void _stopTimer() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  void _tick() {
+    if (!mounted || !_visible) return;
+    if (ModalRoute.of(context)?.isCurrent != true) {
+      _stopTimer();
+      return;
+    }
+    if (_app.phase != Phase.connected) return;
+    _refresh();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopTimer();
     _sub?.cancel();
     super.dispose();
   }
@@ -60,9 +107,11 @@ class _RoomsScreenState extends State<RoomsScreen> {
     if (!mounted) return;
     switch (msg['type']) {
       case 'rooms':
-        setState(() {
-          _rooms = (msg['rooms'] as List).cast<Map<String, dynamic>>().toList();
-        });
+        final next = (msg['rooms'] as List).cast<Map<String, dynamic>>().toList();
+        // Rebuild only on a real change; an identical list keeps the screen still.
+        if (roomListChanged(_rooms, next)) {
+          setState(() => _rooms = next);
+        }
         _addLocalRooms();
       case 'room_deleted':
         setState(() => _rooms.removeWhere((r) => r['id'] == msg['roomId']));
@@ -98,22 +147,18 @@ class _RoomsScreenState extends State<RoomsScreen> {
     if (mounted) _refresh();
   }
 
-  /// Actions from the room's ⋮ menu. Rename and delete need the owner token.
+  /// Actions from the list ⋮ menu: open, leave (this device only), delete (owner).
   Future<void> _onRoomAction(String action, Map<String, dynamic> room) async {
     final id = room['id'] as String;
     final token = _app.ws.ownerTokens[id];
     switch (action) {
       case 'open':
         await _openRoom(id, room['name'] as String);
-      case 'rename':
-        if (token == null) return;
-        final name = await showDialog<String>(
-          context: context,
-          builder: (_) => _NewRoomDialog(title: S.t('renameRoom'), initial: room['name'] as String),
-        );
-        final trimmed = name?.trim() ?? '';
-        if (trimmed.isNotEmpty) {
-          _app.ws.send({'type': 'rename_room', 'roomId': id, 'ownerToken': token, 'newName': trimmed});
+      case 'leave':
+        // Leaving only removes the room and its local copy from this device.
+        await _app.store.deleteRoom(id);
+        if (mounted) {
+          setState(() => _rooms.removeWhere((r) => r['id'] == id));
         }
       case 'delete':
         if (token == null) return;
@@ -240,7 +285,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
                           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                           leading: CircleAvatar(
                             backgroundColor: p.accent.withValues(alpha: 0.15),
-                            child: Icon(Icons.forum_outlined, color: p.accent),
+                            child: Icon(roomIconFor(roomIconIdOf(room)), color: p.accent),
                           ),
                           title: Text(room['name'] as String, style: const TextStyle(fontWeight: FontWeight.w600)),
                           subtitle: Text(
@@ -252,9 +297,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
                             onSelected: (action) => _onRoomAction(action, room),
                             itemBuilder: (_) => [
                               PopupMenuItem(value: 'open', child: Text(S.t('menuOpen'))),
-                              if (_app.ws.ownerTokens.containsKey(room['id']))
-                                PopupMenuItem(value: 'rename', child: Text(S.t('renameRoom'))),
-                              PopupMenuItem(value: 'clearHistory', child: Text(S.t('clearLocalHistory'))),
+                              PopupMenuItem(value: 'leave', child: Text(S.t('leaveRoomList'))),
                               if (_app.ws.ownerTokens.containsKey(room['id']))
                                 PopupMenuItem(value: 'delete', child: Text(S.t('deleteRoom'))),
                             ],

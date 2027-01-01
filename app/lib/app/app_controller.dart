@@ -55,7 +55,7 @@ class AppController extends ChangeNotifier {
   String? host;
   String? name;
 
-  /// One of 'hacker', 'clean', 'bluepink', 'mono', 'normaldark'.
+  /// One of 'hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight'.
   String theme = 'clean';
   String language = 'fa';
 
@@ -68,11 +68,19 @@ class AppController extends ChangeNotifier {
   /// Windows only: this machine's address for other devices, e.g. ws://192.168.1.50:8080.
   String? localAddress;
 
-  /// Android only: this phone runs the chat host (settings switch).
+  /// The chat host on this device: the port it answers on, or null when it is off.
+  int? hostPort;
+
+  /// The user wants the host on (kept across restarts on Android).
   bool hostEnabled = false;
 
-  /// Why the host could not start (shown in settings), or null.
+  /// True while the host is starting or stopping.
+  bool hostBusy = false;
+
+  /// Why the host could not start or stop (shown in settings), or null.
   String? hostError;
+
+  bool get hostRunning => hostPort != null;
 
   Palette get palette => Palette.of(theme);
   bool get isHacker => theme == 'hacker';
@@ -97,6 +105,8 @@ class AppController extends ChangeNotifier {
         return 'grid';
       case 'normaldark':
         return 'gradient';
+      case 'neonlight':
+        return 'circuit';
       default:
         return 'dots';
     }
@@ -112,7 +122,7 @@ class AppController extends ChangeNotifier {
     S.setLanguage(language);
     font = await _store.loadFont();
     saveFilesLocally = await _store.loadSaveFilesLocally();
-    for (final t in const ['hacker', 'clean', 'bluepink', 'mono', 'normaldark']) {
+    for (final t in const ['hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight']) {
       final bg = await _store.loadChatBackground(t);
       if (bg != null) chatBackgrounds[t] = bg;
     }
@@ -131,9 +141,9 @@ class AppController extends ChangeNotifier {
 
     hostEnabled = await _store.loadPhoneHost();
     if (hostEnabled && LocalHost.isAndroid) {
-      await setPhoneHost(true);
+      await startHost();
     }
-    await _refreshLocalAddress();
+    await refreshHostStatus();
 
     if (host != null && name != null) {
       await connectWith(host!, name!);
@@ -153,16 +163,32 @@ class AppController extends ChangeNotifier {
   }
 
   /// Address other devices should use to reach this machine's server.
+  /// The address exists only while this device hosts the chat. Same rule on
+  /// Windows and Android: ws://<Wi-Fi IP>:<port>.
   Future<void> _refreshLocalAddress() async {
     if (!LocalHost.supported) return;
-    // On Android the address exists only while this phone hosts the chat.
-    if (LocalHost.isAndroid && !localHost.hostingHere) {
+    final port = hostPort;
+    if (port == null) {
       localAddress = null;
       return;
     }
     final ip = await localHost.preferredLanIp();
-    final port = localHost.activePort ?? LocalHost.defaultPort;
     localAddress = ip == null ? null : 'ws://$ip:$port';
+  }
+
+  /// Checks whether a host answers on this device (it may be from an earlier run).
+  Future<void> refreshHostStatus() async {
+    if (!LocalHost.supported) return;
+    hostPort = await localHost.findRunningPort();
+    await _refreshLocalAddress();
+    notifyListeners();
+  }
+
+  /// Re-reads the Wi-Fi address, which can change while the host runs.
+  Future<void> refreshHostAddress() async {
+    final before = localAddress;
+    await _refreshLocalAddress();
+    if (before != localAddress) notifyListeners();
   }
 
   /// Adds the ws:// scheme when the user typed only host:port.
@@ -188,6 +214,7 @@ class AppController extends ChangeNotifier {
         notifyListeners();
         // The local server may run on another port (busy default port).
         final port = await localHost.ensureRunning();
+        hostPort = port;
         url = Uri.parse(url).replace(port: port).toString();
         await _refreshLocalAddress();
       }
@@ -269,26 +296,57 @@ class AppController extends ChangeNotifier {
     await ws.disconnect();
   }
 
-  /// Android: turns this phone's chat host on or off. Returns the error, or null.
-  Future<String?> setPhoneHost(bool on) async {
+  /// Starts the chat host on this device. Returns the error, or null.
+  Future<String?> startHost() async {
+    if (!LocalHost.supported || hostBusy) return hostError;
+    hostBusy = true;
     hostError = null;
-    if (on) {
-      try {
-        await localHost.ensureRunning();
-        hostEnabled = true;
-      } on LocalHostException catch (e) {
-        hostEnabled = false;
-        hostError = e.message;
-      }
-    } else {
-      await localHost.stop();
+    notifyListeners();
+    try {
+      hostPort = await localHost.ensureRunning();
+      hostEnabled = true;
+      await _refreshLocalAddress();
+      if (localAddress == null) hostError = S.t('hostNoWifi');
+    } on LocalHostException catch (e) {
       hostEnabled = false;
+      hostError = e.message;
+    } catch (_) {
+      hostEnabled = false;
+      hostError = S.t('hostStartFailed');
+    } finally {
+      hostBusy = false;
     }
     await _store.savePhoneHost(hostEnabled);
-    await _refreshLocalAddress();
-    if (hostEnabled && localAddress == null) {
-      hostError = S.t('hostNoWifi');
+    notifyListeners();
+    return hostError;
+  }
+
+  /// Stops the chat host on this device and checks that its port is free.
+  /// Returns the error, or null. On failure the host is shown as still running.
+  Future<String?> stopHost() async {
+    if (!LocalHost.supported || hostBusy) return hostError;
+    hostBusy = true;
+    hostError = null;
+    notifyListeners();
+    try {
+      await localHost.stop();
+      hostPort = null;
+      hostEnabled = false;
+      localAddress = null;
+    } on LocalHostException catch (e) {
+      hostError = e.message;
+      hostPort = await localHost.findRunningPort();
+      hostEnabled = hostPort != null;
+      await _refreshLocalAddress();
+    } catch (_) {
+      hostError = S.t('hostStopFailed');
+      hostPort = await localHost.findRunningPort();
+      hostEnabled = hostPort != null;
+      await _refreshLocalAddress();
+    } finally {
+      hostBusy = false;
     }
+    await _store.savePhoneHost(hostEnabled);
     notifyListeners();
     return hostError;
   }

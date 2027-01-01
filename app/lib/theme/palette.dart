@@ -152,6 +152,28 @@ class Palette {
     onScrim: Color(0xFFFFFFFF),
   );
 
+  /// Light neon: cream paper with thin cyan and violet neon lines and a soft glow.
+  /// Text is deep indigo for contrast; the neon colours are used for accents and glow only.
+  static const neonLight = Palette(
+    dark: false,
+    fontFamily: null,
+    bg: Color(0xFFFBF8F1),
+    surface: Color(0xFFFFFDF8),
+    card: Color(0xFFFFFFFF),
+    border: Color(0xFFB9C4E6),
+    accent: Color(0xFF0891B2),
+    accentSoft: Color(0xFF7C3AED),
+    text: Color(0xFF1A1033),
+    textMuted: Color(0xFF5B5675),
+    bubbleMine: Color(0xFFE3F6FB),
+    bubbleOther: Color(0xFFF4EEFF),
+    danger: Color(0xFFDC2626),
+    onAccent: Color(0xFFFFFFFF),
+    glow: Color(0x5522D3EE),
+    scrim: Color(0x8A1A1033),
+    onScrim: Color(0xFFFFFFFF),
+  );
+
   static Palette of(String theme) {
     switch (theme) {
       case 'hacker':
@@ -162,6 +184,8 @@ class Palette {
         return mono;
       case 'normaldark':
         return normalDark;
+      case 'neonlight':
+        return neonLight;
       default:
         return clean;
     }

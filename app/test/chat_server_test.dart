@@ -484,6 +484,40 @@ void main() {
     await owner.close();
     await other.close();
   });
+
+  test('room logo: owner only, validated, broadcast, and returned in replies', () async {
+    final owner = await _join(server.boundPort, 'owner');
+    final room = await _createRoom(owner, 'logo');
+    final member = await _join(server.boundPort, 'member');
+    await _joinRoom(member, room.roomId);
+    await owner.next('member_joined');
+
+    member.send({'type': 'set_room_settings', 'roomId': room.roomId, 'roomIcon': 'star'});
+    expect((await member.next('error'))['message'], 'Only the room owner can do this');
+
+    owner.send({'type': 'set_room_settings', 'roomId': room.roomId, 'ownerToken': room.ownerToken, 'roomIcon': 'dragon'});
+    expect((await owner.next('error'))['message'], 'Invalid room icon');
+
+    owner.send({'type': 'set_room_settings', 'roomId': room.roomId, 'ownerToken': room.ownerToken});
+    expect((await owner.next('error'))['message'], 'Nothing to change');
+
+    owner.send({'type': 'set_room_settings', 'roomId': room.roomId, 'ownerToken': room.ownerToken, 'roomIcon': 'rocket'});
+    final update = await member.next('room_settings_updated');
+    expect(update['roomIcon'], 'rocket');
+    expect(update['deletedMessageMode'], 'placeholder');
+    await owner.next('room_settings_updated');
+
+    final late = await _join(server.boundPort, 'late');
+    late.send({'type': 'join_room', 'roomId': room.roomId, 'publicKey': late.publicKey});
+    expect((await late.next('room_joined'))['roomIcon'], 'rocket');
+    late.send({'type': 'list_rooms'});
+    final listed = ((await late.next('rooms'))['rooms'] as List).cast<Map<String, dynamic>>();
+    expect(listed.firstWhere((r) => r['id'] == room.roomId)['roomIcon'], 'rocket');
+
+    for (final c in [owner, member, late]) {
+      await c.close();
+    }
+  });
 }
 
 String _fileId() => List<int>.generate(16, (_) => _rnd.nextInt(256))

@@ -71,13 +71,25 @@ class LocalHost {
     return (await _localIPv4()).any((ip) => ip.address == host);
   }
 
-  /// The LAN address other devices should use. Virtual adapters (VPN, TUN,
-  /// Hyper-V, WSL, Docker) are skipped, and home/office ranges win.
+  /// The LAN address other devices should use. The same rules run on Windows
+  /// and Android: Wi-Fi first, then home/office ranges. VPN, tunnel, loopback,
+  /// link-local and mobile-data addresses are skipped.
   Future<String?> preferredLanIp() async {
-    final ips = await _localIPv4();
-    if (ips.isEmpty) return null;
-    ips.sort((a, b) => _rank(a.address).compareTo(_rank(b.address)));
-    return ips.first.address;
+    final addresses = await _lanAddresses();
+    if (addresses.isEmpty) return null;
+    addresses.sort((a, b) => _score(a).compareTo(_score(b)));
+    return addresses.first.address.address;
+  }
+
+  /// Wi-Fi addresses always beat other adapters; within a group the home
+  /// range (192.168/16) beats 10/8, then 172.16/12, then anything else.
+  static int _score(({String name, InternetAddress address}) entry) =>
+      (_isWifiName(entry.name) ? 0 : 4) + _rank(entry.address.address);
+
+  /// Wi-Fi adapter names: Android wlan0, Windows "Wi-Fi" or "Wireless LAN".
+  static bool _isWifiName(String name) {
+    final n = name.toLowerCase();
+    return n.startsWith('wlan') || n.contains('wi-fi') || n.contains('wifi') || n.contains('wireless');
   }
 
   /// Lower is better. 192.168/16 first, then 10/8, then 172.16/12, then others.
@@ -88,29 +100,37 @@ class LocalHost {
     return 3;
   }
 
-  /// Adapter names that usually belong to VPNs, tunnels or virtual networks.
+  /// Adapter names that usually belong to VPNs, tunnels, mobile data or
+  /// virtual networks. Android: rmnet/ccmni are mobile data, v4-/clat/ip6tnl are
+  /// tunnels to the carrier.
   static bool _isVirtualAdapter(String name) {
     final n = name.toLowerCase();
     const markers = [
       'tun', 'tap', 'vpn', 'wintun', 'singbox', 'sing-box', 'wireguard', 'tailscale',
       'zerotier', 'virtual', 'vethernet', 'hyper-v', 'wsl', 'docker', 'loopback', 'bluetooth',
     ];
-    return markers.any((m) => n.contains(m));
+    const prefixes = ['rmnet', 'ccmni', 'v4-', 'clat', 'dummy', 'ip6tnl', 'sit', 'pdp', 'lo'];
+    return markers.any((m) => n.contains(m)) || prefixes.any((m) => n.startsWith(m));
   }
 
-  Future<List<InternetAddress>> _localIPv4() async {
+  /// Carrier-grade NAT (100.64.0.0/10) is used by mobile networks and overlays.
+  static bool _isCarrierNat(String ip) =>
+      RegExp(r'^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.').hasMatch(ip);
+
+  Future<List<({String name, InternetAddress address})>> _lanAddresses() async {
     try {
       final interfaces = await NetworkInterface.list(
         type: InternetAddressType.IPv4,
         includeLoopback: false,
       );
-      final out = <InternetAddress>[];
+      final out = <({String name, InternetAddress address})>[];
       for (final i in interfaces) {
         if (_isVirtualAdapter(i.name)) continue;
         for (final a in i.addresses) {
           // Loopback and link-local (169.254.x.x) are never useful to other devices.
           if (a.isLoopback || a.isLinkLocal) continue;
-          out.add(a);
+          if (_isCarrierNat(a.address)) continue;
+          out.add((name: i.name, address: a));
         }
       }
       return out;
@@ -118,6 +138,10 @@ class LocalHost {
       return const [];
     }
   }
+
+  /// Any LAN address of this device (used to check that a host still has one).
+  Future<List<InternetAddress>> _localIPv4() async =>
+      (await _lanAddresses()).map((e) => e.address).toList();
 
   /// Checks what answers on [port]. Our server answers `welcome` with the
   /// current protocol version to a join request.
@@ -193,6 +217,9 @@ class LocalHost {
     } on ProcessException catch (e) {
       throw LocalHostException(S.t('nodeMissing', {'error': e.message}));
     }
+
+    // Record the PID and port, so a later run or "stop" can end this process.
+    await _writeRecord(_process!.pid, port);
 
     // Drain output so the child never blocks on a full pipe.
     _process!.stdout.drain<void>();
@@ -276,18 +303,97 @@ class LocalHost {
     }
   }
 
-  /// Stops the server this app started. A server started by an earlier run is
-  /// left alone; the next run reuses it.
+  /// First candidate port where our chat server answers, or null when none does.
+  /// Used to show the status of a host, also one started by an earlier run.
+  Future<int?> findRunningPort() async {
+    for (final port in candidatePorts) {
+      if (await _probe(port) == _PortState.ourServer) return port;
+    }
+    return null;
+  }
+
+  /// Stops the chat host on this device and waits until its port is free.
+  ///
+  /// Windows: ends the Node process this app started, or the one recorded in the
+  /// PID file (only if it still answers as our server). Android: stops the Dart
+  /// server and its foreground service. Throws [LocalHostException] when the
+  /// server keeps answering, so the UI can say so.
   Future<void> stop() async {
+    final port = activePort ?? await _recordedPort() ?? defaultPort;
     _process?.kill();
     _process = null;
+
     final server = _androidServer;
     _androidServer = null;
     if (server != null) {
       await server.stop();
-      activePort = null;
       await _releaseLock();
       await _setForeground(false);
+    }
+
+    if (Platform.isWindows) await _endRecordedProcess(port);
+    activePort = null;
+
+    if (!await _waitUntilStopped(port)) {
+      throw LocalHostException(S.t('hostStopFailed'));
+    }
+  }
+
+  /// True once nothing of ours answers on [port] (checked for about 5 seconds).
+  Future<bool> _waitUntilStopped(int port) async {
+    for (var attempt = 0; attempt < 20; attempt++) {
+      if (await _probe(port) != _PortState.ourServer) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    return false;
+  }
+
+  Future<File> _recordFile() async {
+    final dir = await getApplicationSupportDirectory();
+    await dir.create(recursive: true);
+    return File(p.join(dir.path, 'node_host.json'));
+  }
+
+  Future<void> _writeRecord(int pid, int port) async {
+    if (isAndroid) return;
+    try {
+      await (await _recordFile()).writeAsString(jsonEncode({'pid': pid, 'port': port}));
+    } catch (_) {
+      // Without the record a later stop still ends the process this run started.
+    }
+  }
+
+  Future<Map<String, dynamic>?> _readRecord() async {
+    try {
+      final file = await _recordFile();
+      if (!await file.exists()) return null;
+      return jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<int?> _recordedPort() async => (await _readRecord())?['port'] as int?;
+
+  /// Ends a Node host from the PID record, but only when its port still answers
+  /// as our server (so a reused PID of another program is never touched).
+  Future<void> _endRecordedProcess(int port) async {
+    final record = await _readRecord();
+    if (record == null) return;
+    final pid = record['pid'] as int?;
+    final recordedPort = record['port'] as int? ?? port;
+    if (pid != null && await _probe(recordedPort) == _PortState.ourServer) {
+      try {
+        await Process.run('taskkill', ['/PID', '$pid', '/T', '/F']);
+      } catch (_) {
+        // Checked below: if the port still answers, the stop fails.
+      }
+    }
+    try {
+      final file = await _recordFile();
+      if (await file.exists()) await file.delete();
+    } catch (_) {
+      // A stale record is harmless: it is checked before use.
     }
   }
 }

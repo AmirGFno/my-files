@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
-import '../services/local_host.dart';
 import '../services/settings_store.dart';
 import '../theme/palette.dart';
 import '../widgets/app_background.dart';
@@ -107,9 +106,9 @@ class _ConfigScreenState extends State<ConfigScreen> {
                         enabled: !busy,
                         decoration: InputDecoration(labelText: S.t('nameLabel')),
                       ),
-                      if (LocalHost.isAndroid) ...[
+                      if (LocalHost.supported) ...[
                         const SizedBox(height: 20),
-                        _PhoneHostSection(app: app),
+                        _HostSection(app: app),
                       ],
                       const SizedBox(height: 20),
                       Text(S.t('themeLabel'), style: TextStyle(color: p.textMuted)),
@@ -198,30 +197,66 @@ class _ConfigScreenState extends State<ConfigScreen> {
 }
 
 /// A labeled dropdown used for the background and font choices.
-/// Android: switch that makes this phone the chat host, with its status and address.
-class _PhoneHostSection extends StatelessWidget {
-  const _PhoneHostSection({required this.app});
+/// The chat host on this device: status, start and stop, and the address
+/// other devices use. Windows and Android share this section.
+class _HostSection extends StatelessWidget {
+  const _HostSection({required this.app});
 
   final AppController app;
 
   @override
   Widget build(BuildContext context) {
     final p = app.palette;
-    final running = app.hostEnabled && app.localAddress != null;
-    final port = app.localHost.activePort ?? LocalHost.defaultPort;
-    final status = app.hostError ??
-        (running ? S.t('hostRunning', {'port': '$port'}) : S.t('hostStopped'));
+    final running = app.hostRunning;
+    final String status;
+    if (app.hostError != null) {
+      status = app.hostError!;
+    } else if (app.hostBusy) {
+      status = S.t('hostWorking');
+    } else if (running) {
+      status = S.t('hostRunning', {'port': '${app.hostPort}'});
+    } else {
+      status = S.t('hostStopped');
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: app.hostEnabled,
-          title: Text(S.t('hostOnPhone')),
-          subtitle: Text(S.t('hostOnPhoneHint'), style: TextStyle(color: p.textMuted, fontSize: 12)),
-          onChanged: (on) => app.setPhoneHost(on),
+        Text(S.t('hostOnPhone'), style: TextStyle(color: p.textMuted)),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: running ? p.accent : p.textMuted,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                status,
+                style: TextStyle(color: app.hostError != null ? p.danger : p.text),
+              ),
+            ),
+          ],
         ),
-        Text(status, style: TextStyle(color: app.hostError != null ? p.danger : p.textMuted)),
+        const SizedBox(height: 4),
+        Text(S.t('hostOnPhoneHint'), style: TextStyle(color: p.textMuted, fontSize: 12)),
+        const SizedBox(height: 12),
+        if (!running)
+          FilledButton.icon(
+            onPressed: app.hostBusy ? null : () => app.startHost(),
+            icon: const Icon(Icons.play_arrow_rounded),
+            label: Text(S.t('hostStartBtn')),
+          )
+        else
+          OutlinedButton.icon(
+            onPressed: app.hostBusy ? null : () => app.stopHost(),
+            icon: const Icon(Icons.stop_rounded),
+            label: Text(S.t('hostStopBtn')),
+          ),
         if (running && app.localAddress != null) ...[
           const SizedBox(height: 10),
           LocalAddressCard(address: app.localAddress!),
@@ -284,6 +319,7 @@ class _ThemePicker extends StatelessWidget {
     ('bluepink', Icons.favorite_outline, 'themeBluePink'),
     ('mono', Icons.contrast, 'themeMono'),
     ('normaldark', Icons.dark_mode_outlined, 'themeNormalDark'),
+    ('neonlight', Icons.light_mode_outlined, 'themeNeonLight'),
   ];
 
   @override

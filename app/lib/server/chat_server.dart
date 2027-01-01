@@ -30,6 +30,10 @@ const int _fileFrameTag = 0x46;
 const int _fileFrameHeader = 1 + 16 + 4;
 // How members see deleted messages; set per room by its owner (same as server/index.js).
 const List<String> _deletedMessageModes = ['placeholder', 'hide'];
+// Room logos the owner can pick from (same list as server/index.js).
+const List<String> _roomIcons = [
+  'chat', 'star', 'bolt', 'heart', 'leaf', 'moon', 'sun', 'rocket', 'shield', 'fire', 'music', 'book',
+];
 const int _fileChunkOverhead = 12 + 16;
 const int _maxTransfersPerClient = 2;
 const int _maxFileMetaChars = 4096;
@@ -119,6 +123,7 @@ class _Room {
   final Set<String> deletedMessageIds = {};
   final Map<String, _Transfer> transfers = {};
   String deletedMessageMode = 'placeholder';
+  String roomIcon = 'chat';
 }
 
 /// The chat host. Create it, then call [start]; call [stop] to close everything.
@@ -300,21 +305,31 @@ class ChatServer {
       }
 
       case 'set_room_settings': {
-        // Owner only. Applies to every member of the room, and is announced to them.
+        // Owner only. Changes the room's logo and/or how deleted messages show.
+        // Applies to every member, and is announced to them with both values.
         final room = _rooms[data['roomId']];
         if (room == null) return _sendError(client, 'Room not found');
         if (!_isOwnerToken(room, data['ownerToken'])) {
           return _sendError(client, 'Only the room owner can do this');
         }
+        final hasMode = data.containsKey('deletedMessageMode');
+        final hasIcon = data.containsKey('roomIcon');
+        if (!hasMode && !hasIcon) return _sendError(client, 'Nothing to change');
         final mode = data['deletedMessageMode'];
-        if (mode is! String || !_deletedMessageModes.contains(mode)) {
+        if (hasMode && (mode is! String || !_deletedMessageModes.contains(mode))) {
           return _sendError(client, 'Invalid deleted message mode');
         }
-        room.deletedMessageMode = mode;
+        final icon = data['roomIcon'];
+        if (hasIcon && (icon is! String || !_roomIcons.contains(icon))) {
+          return _sendError(client, 'Invalid room icon');
+        }
+        if (mode is String) room.deletedMessageMode = mode;
+        if (icon is String) room.roomIcon = icon;
         return _broadcastToRoom(room, {
           'type': 'room_settings_updated',
           'roomId': room.id,
           'deletedMessageMode': room.deletedMessageMode,
+          'roomIcon': room.roomIcon,
         });
       }
 
@@ -770,6 +785,7 @@ class ChatServer {
         'memberCount': room.members.length,
         'ownerId': room.ownerId,
         'deletedMessageMode': room.deletedMessageMode,
+        'roomIcon': room.roomIcon,
       };
 
   Map<String, dynamic> _memberPublicView(_Room room, _Member member) => {
@@ -790,6 +806,7 @@ class ChatServer {
         'history': room.messages,
         'deletedMessageIds': room.deletedMessageIds.toList(),
         'deletedMessageMode': room.deletedMessageMode,
+        'roomIcon': room.roomIcon,
       };
 
   /// The online member who answers a history request: the owner when online,
