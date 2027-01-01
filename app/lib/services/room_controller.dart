@@ -1267,11 +1267,25 @@ class RoomController extends ChangeNotifier {
     if (to == null || to == selfId || !joined || closed) return;
     List<Map<String, dynamic>> records = const [];
     try {
-      // Deleted records are not shared. Files that are not kept go out as
-      // stubs without content.
-      records = (await store.readRecords(roomId))
+      // Deleted records are not shared. File stubs (no bytes here) are not shared.
+      final stored = (await store.readRecords(roomId))
           .where((r) => r['deleted'] != true && r['fileStub'] != true)
           .toList();
+      records = [];
+      for (final record in stored) {
+        final transfer = record['transferId'];
+        if (transfer is! String) {
+          records.add(record);
+          continue;
+        }
+        // A file travels with its saved blob (sealed chunks) and its size.
+        // A file without a blob here is not shared.
+        final blob = await store.readFileBlob(roomId, transfer).catchError((_) => null);
+        final index = messages.indexWhere((m) => m.transferId == transfer);
+        final size = index < 0 ? 0 : messages[index].fileSize;
+        if (blob == null || size <= 0) continue;
+        records.add({...record, 'size': size, 'blob': base64Encode(blob)});
+      }
     } catch (_) {
       return;
     }
@@ -1296,7 +1310,8 @@ class RoomController extends ChangeNotifier {
     var current = <Map<String, dynamic>>[];
     var size = 0;
     for (final record in records) {
-      final length = (record['ciphertext'] as String?)?.length ?? 0;
+      final length = ((record['ciphertext'] as String?)?.length ?? 0) +
+          ((record['blob'] as String?)?.length ?? 0);
       if (current.isNotEmpty && size + length > kHistoryChunkChars) {
         batches.add(current);
         current = <Map<String, dynamic>>[];
@@ -1329,8 +1344,41 @@ class RoomController extends ChangeNotifier {
     if (session == null) return;
     final seq = msg['seq'];
     if (seq is int) session.seen.add(seq);
-    await _merge(_parseRecords(msg['records']), persist: true);
+    final raw = msg['records'];
+    if (raw is List) {
+      for (final record in raw) {
+        if (record is Map) await _acceptHistoryFile(record.cast<String, dynamic>());
+      }
+    }
+    await _merge(_parseRecords(raw), persist: true);
     _changed();
+  }
+
+  /// A history record may carry its file's saved bytes (sealed chunks). They are
+  /// kept the way a live transfer keeps them: written to the blob store when
+  /// files are saved here, otherwise held in memory for this session. The record
+  /// is then decrypted as usual (see _attachFile). Never throws.
+  Future<void> _acceptHistoryFile(Map<String, dynamic> record) async {
+    final transferId = record['transferId'];
+    final size = record['size'];
+    final blob = record['blob'];
+    if (transferId is! String || size is! int || size <= 0 || blob is! String) return;
+    // Already have this file's bytes: nothing to store.
+    if (messages.any((m) => m.transferId == transferId && m.file != null)) return;
+    try {
+      final bytes = base64Decode(blob);
+      final parts = _splitBlob(bytes, size, kFileChunkSize);
+      if (parts == null) return;
+      if (saveFilesLocally()) {
+        await store.writeFileBlob(roomId, transferId, bytes);
+      } else {
+        final incoming = _Incoming(size: size, chunkSize: kFileChunkSize, chunks: parts.length);
+        incoming.parts.addAll(parts);
+        _incomingFiles[transferId] = incoming;
+      }
+    } catch (_) {
+      // Bad or missing bytes: the file stays unavailable on this device.
+    }
   }
 
   void _onHistoryEnd(Map<String, dynamic> msg) {

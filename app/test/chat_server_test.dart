@@ -541,6 +541,41 @@ void main() {
     await owner.close();
     await member.close();
   });
+
+  test('history file blobs: relayed to the named member only and size-checked', () async {
+    final a = await _join(server.boundPort, 'a');
+    final room = await _createRoom(a, 'blobs');
+    final b = await _join(server.boundPort, 'b');
+    await _joinRoom(b, room.roomId);
+    await a.next('member_joined');
+
+    const transfer = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    a.send({
+      'type': 'history_chunk',
+      'roomId': room.roomId,
+      'toId': b.clientId,
+      'seq': 0,
+      'records': [
+        {'id': 'f1', 'ciphertext': 'QUJD', 'iv': 'QUJD', 'mac': 'QUJD', 'transferId': transfer, 'blob': 'QUJDRA=='},
+      ],
+    });
+    final got = await b.next('history_chunk');
+    expect((got['records'] as List).first['blob'], 'QUJDRA==');
+
+    a.send({
+      'type': 'history_chunk',
+      'roomId': room.roomId,
+      'toId': b.clientId,
+      'seq': 1,
+      'records': [
+        {'id': 'f2', 'ciphertext': 'QUJD', 'iv': 'QUJD', 'mac': 'QUJD', 'transferId': transfer, 'blob': 'A' * 19000001},
+      ],
+    });
+    expect((await a.next('error'))['message'], contains('too large'));
+
+    await a.close();
+    await b.close();
+  });
 }
 
 String _fileId() => List<int>.generate(16, (_) => _rnd.nextInt(256))

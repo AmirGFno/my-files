@@ -21,6 +21,8 @@ const int _maxCipherLength = 19000000;
 const int _maxRoomCipherChars = 64000000;
 const int _maxWsPayloadBytes = 32 * 1024 * 1024;
 const int _maxHistoryChunkChars = _maxCipherLength + 1024 * 1024;
+// A file record in history may carry its saved blob (base64 of sealed chunks).
+const int _maxFileBlobChars = 19000000;
 const int _maxWrappedKeyLength = 256;
 const int _maxTombstones = 5000;
 const int _maxFileBytes = 10 * 1024 * 1024;
@@ -757,6 +759,13 @@ class ChatServer {
         final ciphertext = record['ciphertext'] as String;
         if (ciphertext.length > _maxCipherLength) return _sendError(client, 'History record too large');
         total += ciphertext.length;
+        // A file record may carry its saved blob (base64 of sealed chunks).
+        if (record.containsKey('blob')) {
+          final blob = record['blob'];
+          if (blob is! String) return _sendError(client, 'History chunk is malformed');
+          if (blob.length > _maxFileBlobChars) return _sendError(client, 'History file too large');
+          total += blob.length;
+        }
       }
       if (total > _maxHistoryChunkChars) return _sendError(client, 'History chunk too large');
       // Records deleted for everyone are never passed on.
