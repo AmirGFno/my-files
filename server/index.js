@@ -12,6 +12,10 @@ const { randomUUID, randomBytes, timingSafeEqual } = require('crypto');
 const { WebSocketServer } = require('ws');
 
 const PROTOCOL_VERSION = 3;
+// How members see deleted messages. Set per room by its owner, for everyone in it.
+// 'placeholder': a "message deleted" line stays; 'hide': the message is not shown.
+const DELETED_MESSAGE_MODES = ['placeholder', 'hide'];
+const DEFAULT_DELETED_MESSAGE_MODE = 'placeholder';
 const MAX_MESSAGES_PER_ROOM = 100;
 const MAX_NAME_LENGTH = 32;
 const MAX_ROOM_NAME_LENGTH = 50;
@@ -207,7 +211,13 @@ function createChatServer({
   }
 
   function roomSummary(room) {
-    return { id: room.id, name: room.name, memberCount: room.members.size, ownerId: room.ownerId };
+    return {
+      id: room.id,
+      name: room.name,
+      memberCount: room.members.size,
+      ownerId: room.ownerId,
+      deletedMessageMode: room.deletedMessageMode,
+    };
   }
 
   function memberPublicView(room, member) {
@@ -341,6 +351,7 @@ function createChatServer({
             createdAt: Date.now(),
             ownerToken: randomBytes(24).toString('base64url'),
             ownerId: clientId,
+            deletedMessageMode: DEFAULT_DELETED_MESSAGE_MODE,
             members: new Map(),
             messages: [],
             deletedMessageIds: new Set(),
@@ -412,6 +423,24 @@ function createChatServer({
           rooms.delete(room.id);
           rememberDeletedRoom(room.id);
           return broadcastAll({ type: 'room_deleted', roomId: room.id });
+        }
+
+        case 'set_room_settings': {
+          // Owner only. Applies to every member of the room, and is announced to them.
+          const room = rooms.get(data.roomId);
+          if (!room) return sendError(ws, 'Room not found');
+          if (!isOwnerToken(room, data.ownerToken)) {
+            return sendError(ws, 'Only the room owner can do this');
+          }
+          if (!DELETED_MESSAGE_MODES.includes(data.deletedMessageMode)) {
+            return sendError(ws, 'Invalid deleted message mode');
+          }
+          room.deletedMessageMode = data.deletedMessageMode;
+          return broadcastToRoom(room, {
+            type: 'room_settings_updated',
+            roomId: room.id,
+            deletedMessageMode: room.deletedMessageMode,
+          });
         }
 
         case 'rename_room': {
@@ -740,6 +769,7 @@ function createChatServer({
       members: [...room.members.values()].map((m) => memberPublicView(room, m)),
       history: room.messages,
       deletedMessageIds: [...room.deletedMessageIds],
+      deletedMessageMode: room.deletedMessageMode,
     };
   }
 

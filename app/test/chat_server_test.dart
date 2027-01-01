@@ -416,6 +416,74 @@ void main() {
     await owner.close();
     await late.close();
   });
+
+  test('deleted message mode: only the owner changes it, and every member is told', () async {
+    final owner = await _join(server.boundPort, 'owner');
+    final room = await _createRoom(owner, 'modes');
+    final member = await _join(server.boundPort, 'member');
+    await _joinRoom(member, room.roomId);
+    await owner.next('member_joined');
+    expect(owner.welcome['protocol'], kServerProtocolVersion);
+
+    // A member is refused, with the same wording as other owner commands.
+    member.send({'type': 'set_room_settings', 'roomId': room.roomId, 'deletedMessageMode': 'hide'});
+    expect((await member.next('error'))['message'], 'Only the room owner can do this');
+
+    // A wrong owner token is refused too.
+    owner.send({'type': 'set_room_settings', 'roomId': room.roomId, 'ownerToken': 'nope', 'deletedMessageMode': 'hide'});
+    expect((await owner.next('error'))['message'], 'Only the room owner can do this');
+
+    owner.send({
+      'type': 'set_room_settings',
+      'roomId': room.roomId,
+      'ownerToken': room.ownerToken,
+      'deletedMessageMode': 'shred',
+    });
+    expect((await owner.next('error'))['message'], 'Invalid deleted message mode');
+
+    owner.send({
+      'type': 'set_room_settings',
+      'roomId': room.roomId,
+      'ownerToken': room.ownerToken,
+      'deletedMessageMode': 'hide',
+    });
+    final toMember = await member.next('room_settings_updated');
+    expect(toMember['deletedMessageMode'], 'hide');
+    expect(toMember['roomId'], room.roomId);
+    await owner.next('room_settings_updated');
+
+    // A late joiner, and the room list, see the new value.
+    final late = await _join(server.boundPort, 'late');
+    late.send({'type': 'join_room', 'roomId': room.roomId, 'publicKey': late.publicKey});
+    expect((await late.next('room_joined'))['deletedMessageMode'], 'hide');
+    late.send({'type': 'list_rooms'});
+    final list = await late.next('rooms');
+    final listed = (list['rooms'] as List).cast<Map<String, dynamic>>();
+    expect(listed.firstWhere((r) => r['id'] == room.roomId)['deletedMessageMode'], 'hide');
+
+    for (final c in [owner, member, late]) {
+      await c.close();
+    }
+  });
+
+  test('deleted message mode is per room and defaults to placeholder', () async {
+    final owner = await _join(server.boundPort, 'owner');
+    final first = await _createRoom(owner, 'first');
+    owner.send({
+      'type': 'set_room_settings',
+      'roomId': first.roomId,
+      'ownerToken': first.ownerToken,
+      'deletedMessageMode': 'hide',
+    });
+    await owner.next('room_settings_updated');
+    final second = await _createRoom(owner, 'second');
+
+    final other = await _join(server.boundPort, 'other');
+    other.send({'type': 'join_room', 'roomId': second.roomId, 'publicKey': other.publicKey});
+    expect((await other.next('room_joined'))['deletedMessageMode'], 'placeholder');
+    await owner.close();
+    await other.close();
+  });
 }
 
 String _fileId() => List<int>.generate(16, (_) => _rnd.nextInt(256))

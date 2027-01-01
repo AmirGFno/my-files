@@ -14,6 +14,7 @@ import '../theme/palette.dart';
 import '../widgets/chat_backgrounds.dart';
 import '../widgets/linked_text.dart';
 import '../widgets/status_dot.dart';
+import '../widgets/window_controls.dart';
 
 /// Live, end-to-end encrypted chat inside one room.
 class ChatScreen extends StatefulWidget {
@@ -284,6 +285,42 @@ class _ChatScreenState extends State<ChatScreen> {
         },
       ),
     );
+  }
+
+  static String _deletedModeLabel(String mode) =>
+      mode == 'hide' ? S.t('deletedRemove') : S.t('deletedPlaceholder');
+
+  /// Owner only: how deleted messages look for everyone in this room.
+  Future<void> _pickDeletedMode() async {
+    final current = _room.deletedMessageMode;
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(S.t('deletedModeTitle')),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Text(S.t('deletedModeHint')),
+          ),
+          for (final mode in const ['placeholder', 'hide'])
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop(mode),
+              child: Row(
+                children: [
+                  Icon(
+                    mode == current ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(_deletedModeLabel(mode))),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || picked == current) return;
+    if (!_room.setDeletedMessageMode(picked)) _snack(S.t('notConnected'));
   }
 
   Future<void> _renameRoom() async {
@@ -718,7 +755,7 @@ class _ChatScreenState extends State<ChatScreen> {
   List<Object> _rows() {
     final rows = <Object>[];
     String? lastDay;
-    final removeDeleted = AppScope.read(context).deletedDisplay == 'remove';
+    final removeDeleted = _room.deletedMessageMode == 'hide';
     for (final item in _room.messages) {
       if (item.hiddenHere) continue;
       if (removeDeleted && item.state == ItemState.deleted) continue;
@@ -829,6 +866,8 @@ class _ChatScreenState extends State<ChatScreen> {
                   _confirmClearHistory();
                 case 'rename':
                   _renameRoom();
+                case 'deletedMode':
+                  _pickDeletedMode();
                 case 'delete':
                   _confirmDelete();
                 case 'deleteLocal':
@@ -840,6 +879,13 @@ class _ChatScreenState extends State<ChatScreen> {
               PopupMenuItem(value: 'history', child: Text(S.t('requestHistory'))),
               PopupMenuItem(value: 'clearHistory', child: Text(S.t('clearLocalHistory'))),
               if (_room.canManage) PopupMenuItem(value: 'rename', child: Text(S.t('renameRoom'))),
+              if (_room.canManage) PopupMenuItem(value: 'deletedMode', child: Text(S.t('deletedModeMenu'))),
+              // Members see the room's setting but cannot change it.
+              if (!_room.canManage)
+                PopupMenuItem(
+                  enabled: false,
+                  child: Text('${S.t('deletedModeMenu')}: ${_deletedModeLabel(_room.deletedMessageMode)}'),
+                ),
               if (_room.canManage) PopupMenuItem(value: 'delete', child: Text(S.t('deleteRoom'))),
               PopupMenuItem(value: 'deleteLocal', child: Text(S.t('deleteFromDevice'))),
             ],
@@ -848,6 +894,7 @@ class _ChatScreenState extends State<ChatScreen> {
             padding: const EdgeInsets.only(right: 16, left: 8),
             child: Center(child: StatusDot(color: _keyColor(p))),
           ),
+          WindowControls(palette: p),
         ],
       ),
       body: ChatBackground(

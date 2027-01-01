@@ -2,6 +2,8 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import '../widgets/window_drag_area.dart';
+
 /// Colors and typography for one visual theme.
 class Palette {
   const Palette({
@@ -253,7 +255,9 @@ class GlassBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    return ClipRect(
+    // On Windows the header is the title bar: dragging it moves the window.
+    return WindowDragArea(
+      child: ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
         child: Stack(
@@ -289,6 +293,7 @@ class GlassBar extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }
