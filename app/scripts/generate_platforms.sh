@@ -237,6 +237,22 @@ if "usesCleartextTraffic" not in text:
         1,
     )
 
+# The message field must rise with the keyboard. adjustResize is the Flutter
+# template default; force it so a template change cannot hide the composer.
+import re
+text = re.sub(
+    r'(<activity\b[^>]*android:name="\.MainActivity"[^>]*?)\s*android:windowSoftInputMode="[^"]*"',
+    r'\1',
+    text,
+    count=1,
+)
+text = re.sub(
+    r'(<activity\b[^>]*android:name="\.MainActivity")',
+    r'\1 android:windowSoftInputMode="adjustResize"',
+    text,
+    count=1,
+)
+
 manifest.write_text(text, encoding="utf-8")
 print("AndroidManifest.xml patched.")
 PY
