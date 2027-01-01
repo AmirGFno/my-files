@@ -496,28 +496,51 @@ class _ChatScreenState extends State<ChatScreen> {
       _snack(S.t('fileTooLarge'));
       return;
     }
-    // Warn before sending: show the name and size, and confirm.
+    // Warn before sending: show the name and size, optional caption, and confirm.
+    final captionController = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(S.t('confirmSendFileTitle')),
-        content: Text(S.t('confirmSendFileBody', {
-          'name': _safeName(picked.name),
-          'size': formatFileSize(bytes.length),
-        })),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(S.t('confirmSendFileBody', {
+              'name': _safeName(picked.name),
+              'size': formatFileSize(bytes.length),
+            })),
+            const SizedBox(height: 12),
+            TextField(
+              controller: captionController,
+              maxLength: kMaxCaptionChars,
+              minLines: 1,
+              maxLines: 3,
+              decoration: InputDecoration(labelText: S.t('captionHint')),
+            ),
+          ],
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: Text(S.t('cancel'))),
           FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(S.t('confirmSend'))),
         ],
       ),
     );
+    final caption = captionController.text;
+    captionController.dispose();
     if (ok != true || !mounted) return;
     final reply = _replyTo;
     setState(() {
       _busy = true;
       _replyTo = null;
     });
-    final error = await _room.sendFile(_safeName(picked.name), bytes, mimeForName(picked.name), replyTo: reply);
+    final error = await _room.sendFile(
+      _safeName(picked.name),
+      bytes,
+      mimeForName(picked.name),
+      replyTo: reply,
+      caption: caption,
+    );
     if (!mounted) return;
     setState(() => _busy = false);
     if (error != null) _snack(error);
@@ -1362,6 +1385,14 @@ class _Bubble extends StatelessWidget {
               ],
               const SizedBox(height: 4),
               body,
+              if (item.caption != null) ...[
+                const SizedBox(height: 4),
+                LinkedText(
+                  text: item.caption!,
+                  style: TextStyle(color: p.text),
+                  linkColor: p.accent,
+                ),
+              ],
               const SizedBox(height: 2),
               Row(
                 mainAxisSize: MainAxisSize.min,

@@ -113,6 +113,9 @@ class ChatItem {
   String? fileMime;
   int fileSize = 0;
 
+  /// Optional text sent with a file or image. Kept inside the encrypted envelope.
+  String? caption;
+
   /// Progress of a chunked transfer still in progress (0..1). Null when none.
   double? transferProgress;
 

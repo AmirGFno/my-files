@@ -38,6 +38,9 @@ const int kHistoryChunkChars = 512 * 1024;
 /// Largest file that can be sent (before encryption).
 const int kMaxFileBytes = 10 * 1024 * 1024;
 
+/// Longest caption (in characters) that can be sent with a file or image.
+const int kMaxCaptionChars = 500;
+
 class RoomMember {
   const RoomMember({
     required this.clientId,
@@ -608,6 +611,7 @@ class RoomController extends ChangeNotifier {
         ..state = ItemState.deleted
         ..file = null
         ..text = null
+        ..caption = null
         ..replyTo = null;
       final transfer = item.transferId;
       if (transfer != null) {
@@ -670,9 +674,19 @@ class RoomController extends ChangeNotifier {
       'mac': '',
     };
     if (item.state == ItemState.deleted) return {...stub, 'deleted': true};
-    if (item.state == ItemState.unavailable) return {...stub, 'fileStub': true};
-    if ((item.file != null || item.transferId != null) && !keepFiles) {
-      return {...stub, 'fileStub': true};
+    // A file stub keeps its encrypted envelope: name, type, size and caption only,
+    // never the file bytes. That keeps the caption across restarts.
+    final isFile = item.file != null || item.transferId != null || item.fileName != null;
+    if (item.state == ItemState.unavailable || (isFile && !keepFiles)) {
+      return {
+        ...stub,
+        if (item.ciphertext.isNotEmpty) ...{
+          'iv': item.iv,
+          'ciphertext': item.ciphertext,
+          'mac': item.mac,
+        },
+        'fileStub': true,
+      };
     }
     return item.toJson();
   }
@@ -730,6 +744,7 @@ class RoomController extends ChangeNotifier {
       if (obj is Map && obj['v'] == 1) {
         final reply = obj['replyTo'];
         if (reply is Map) item.replyTo = ReplyRef.fromJson(reply.cast<String, dynamic>());
+        item.caption = _captionOf(obj);
         if (obj['text'] is String) {
           item.text = obj['text'] as String;
           return;
@@ -762,8 +777,43 @@ class RoomController extends ChangeNotifier {
     for (final item in List<ChatItem>.of(messages)) {
       if (item.state == ItemState.pending) {
         await _decrypt(item);
+      } else if (item.state == ItemState.unavailable && item.caption == null) {
+        await _readStubCaption(item);
       }
     }
+  }
+
+  /// A file stub has no bytes, but its caption is still readable: decrypt only that.
+  Future<void> _readStubCaption(ChatItem item) async {
+    if (!hasKey || item.ciphertext.isEmpty) return;
+    for (final entry in List<_KeyEntry>.of(_keys)) {
+      try {
+        final plain = await crypto.decryptMessage(
+          roomKey: entry.key,
+          roomId: roomId,
+          senderId: item.senderId,
+          timestamp: item.timestamp,
+          iv: item.iv,
+          ciphertext: item.ciphertext,
+          mac: item.mac,
+        );
+        final obj = jsonDecode(plain);
+        if (obj is Map) item.caption = _captionOf(obj);
+        return;
+      } catch (_) {
+        // Not this key: try the next one.
+      }
+    }
+  }
+
+  /// The caption in a decrypted envelope, or null when there is none.
+  static String? _captionOf(Map obj) => _cleanCaption(obj['caption'] is String ? obj['caption'] as String : null);
+
+  /// Trims a caption and limits it to [kMaxCaptionChars] characters. Empty means none.
+  static String? _cleanCaption(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    return String.fromCharCodes(trimmed.runes.take(kMaxCaptionChars));
   }
 
   /// Encrypts and sends [text], optionally as a reply. The item appears
@@ -776,7 +826,13 @@ class RoomController extends ChangeNotifier {
 
   /// Sends a file of at most [kMaxFileBytes] in encrypted chunks. Returns an error
   /// message, or null when the transfer has started (it continues in the background).
-  Future<String?> sendFile(String name, Uint8List bytes, String mime, {ReplyRef? replyTo}) async {
+  Future<String?> sendFile(
+    String name,
+    Uint8List bytes,
+    String mime, {
+    ReplyRef? replyTo,
+    String? caption,
+  }) async {
     if (bytes.length > kMaxFileBytes) return S.t('fileTooLarge');
     if (bytes.isEmpty) return S.t('fileEmpty');
     if (!canSend) return S.t('notConnected');
@@ -788,7 +844,8 @@ class RoomController extends ChangeNotifier {
     final id = _newId();
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final chunks = (bytes.length + kFileChunkSize - 1) ~/ kFileChunkSize;
-    // The name and type travel inside the encrypted envelope, like any message.
+    final text = _cleanCaption(caption);
+    // The name, type and caption travel inside the encrypted envelope, like any message.
     final meta = await crypto.encryptMessage(
       roomKey: key,
       roomId: roomId,
@@ -797,6 +854,7 @@ class RoomController extends ChangeNotifier {
       plaintext: jsonEncode({
         'v': 1,
         if (replyTo != null) 'replyTo': replyTo.toJson(),
+        if (text != null) 'caption': text,
         'file': {'name': name, 'mime': mime, 'size': bytes.length},
       }),
     );
@@ -818,6 +876,7 @@ class RoomController extends ChangeNotifier {
       ..fileName = name
       ..fileMime = mime
       ..fileSize = bytes.length
+      ..caption = text
       ..transferProgress = 0
       ..file = FileRef(name: name, mime: mime, size: bytes.length, bytes: bytes);
     messages.add(item);

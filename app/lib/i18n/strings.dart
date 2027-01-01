@@ -301,6 +301,7 @@ class S {
     'membersCountLabel': {'fa': 'تعداد اعضا', 'en': 'Members'},
     'securityLabel': {'fa': 'وضعیت امنیت و کلید', 'en': 'Security and key status'},
     'renameRoom': {'fa': 'تغییر نام', 'en': 'Rename'},
+    'captionHint': {'fa': 'متن همراه فایل (اختیاری)', 'en': 'Caption (optional)'},
     'yourUserCode': {'fa': 'کد کاربری شما', 'en': 'Your user code'},
     'userCodeHint': {
       'fa': 'این کد ثابت است و هویت شما را در پیام‌ها نشان می‌دهد، حتی بعد از بستن اپ.',
