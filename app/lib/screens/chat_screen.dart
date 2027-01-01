@@ -101,11 +101,12 @@ class _ChatScreenState extends State<ChatScreen> {
   /// The host does not know this room (restart, or it was never recreated).
   /// Offers to recreate it with the same id and the key already on this device.
   Future<void> _askRestore() async {
+    final roomName = _room.name.isEmpty ? widget.roomName : _room.name;
     final choice = await showDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
-        content: Text(S.t('roomMissingRestore', {'name': _room.name})),
+        content: Text(S.t('roomMissingRestore', {'name': roomName})),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, 'delete'), child: Text(S.t('deleteFromDevice'))),
           FilledButton(onPressed: () => Navigator.pop(ctx, 'restore'), child: Text(S.t('restoreRoom'))),
@@ -114,9 +115,20 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     if (!mounted) return;
     if (choice == 'restore') {
-      final ok = await _room.restore(_room.name);
-      _snack(S.t(ok ? 'roomRestored' : 'restoreFailed'));
-      if (!ok) _restorePrompted = false;
+      final result = await _room.restore(roomName);
+      switch (result) {
+        case RestoreResult.restored:
+        case RestoreResult.joinExisting:
+          _snack(S.t('roomRestored'));
+        case RestoreResult.deleted:
+          // The host deleted this chat on purpose: do not offer it again.
+          _room.deleteFromDevice();
+          _snack(S.t('roomDeletedByHost'));
+          _pop();
+        case RestoreResult.failed:
+          _snack(S.t('restoreFailed'));
+          _restorePrompted = false;
+      }
       return;
     }
     if (choice == 'delete') {

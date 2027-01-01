@@ -34,6 +34,9 @@ class WsService {
   /// This device's permanent user code (sent on join).
   String? userCode;
 
+  /// Rooms the host has deleted, as announced in the last welcome.
+  List<String> deletedRoomIds = const [];
+
   /// Owner tokens of the rooms this device created or was restored as owner
   /// of (roomId -> token). Kept in memory only, for this app session.
   final Map<String, String> ownerTokens = {};
@@ -101,6 +104,10 @@ class WsService {
         return;
       }
       clientId = msg['clientId'] as String?;
+      // Kept here too: the welcome is delivered before anyone subscribes to the
+      // stream after connect, so the deleted-room list is read from this field.
+      final deleted = msg['deletedRoomIds'];
+      deletedRoomIds = deleted is List ? deleted.whereType<String>().toList() : <String>[];
       if (!welcome.isCompleted) welcome.complete();
       // Listeners need the welcome too: it carries the deleted-room list.
       _controller.add(msg);
