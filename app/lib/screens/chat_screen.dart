@@ -249,7 +249,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 onTap: () => Navigator.pop(ctx, item.action),
               ),
             ListTile(
-              leading: Icon(Icons.phonelink_erase_outlined, color: p.textMuted),
+              leading: Icon(Icons.link_off, color: p.textMuted),
               title: Text(S.t('deleteFromDevice')),
               onTap: () => Navigator.pop(ctx, RoomMenuAction.deleteFromDevice),
             ),
@@ -302,7 +302,7 @@ class _ChatScreenState extends State<ChatScreen> {
         title: Text(S.t('menuRoomInfo')),
         content: ListenableBuilder(
           listenable: _room,
-          builder: (ctx2, child) => roomInfoBody(room: _room, palette: p, keyText: _keyText()),
+          builder: (_, child) => roomInfoBody(room: _room, palette: p, keyText: _keyText()),
         ),
         actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.t('close')))],
       ),

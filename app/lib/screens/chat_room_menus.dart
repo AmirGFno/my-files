@@ -11,7 +11,6 @@ enum RoomMenuAction {
   leave,
   copyLink,
   members,
-  kick,
   rename,
   logo,
   deletedMode,
