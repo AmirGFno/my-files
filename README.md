@@ -103,7 +103,39 @@ flutter build apk --release
 flutter build windows --release
 ```
 
-> امضای APK با کلید debug است. برای انتشار، signing config اختصاصی تعریف کنید.
+> `flutter build apk --release` محلی بدون متغیرهای امضا، با کلید debug امضا می‌شود. APK‌ای که CI می‌سازد با keystore ثابت امضا می‌شود؛ بخش بعد را ببینید.
+
+### امضای اندروید و آپدیت APK
+
+اندروید فقط وقتی یک APK را روی نسخهٔ قبلی نصب می‌کند که **applicationId یکسان** و **همان کلید امضا** داشته باشد، و `versionCode` بزرگ‌تر. CI هر دو را تضمین می‌کند:
+
+- **کلید ثابت:** CI با keystore‌ای امضا می‌کند که در GitHub Secrets است و داخل repository نیست.
+- **versionCode:** برابر شماره run در GitHub Actions است (`--build-number=${{ github.run_number }}`)، پس هر بیلد از قبلی بالاتر است.
+- **applicationId:** ثابت است و در `scripts/generate_platforms.sh` تنظیم می‌شود.
+
+Secrets لازم (Settings → Secrets and variables → Actions → New repository secret):
+
+| Secret | مقدار |
+|--------|-------|
+| `ANDROID_KEYSTORE_BASE64` | فایل keystore به صورت base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | رمز keystore |
+| `ANDROID_KEY_ALIAS` | نام کلید داخل keystore |
+| `ANDROID_KEY_PASSWORD` | رمز کلید |
+
+ساخت keystore (یک بار، روی سیستم خودتان، با JDK):
+
+```bash
+keytool -genkeypair -v -keystore release.p12 -storetype PKCS12 \
+  -alias localchat -keyalg RSA -keysize 2048 -validity 10000
+base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE64
+```
+
+در ویندوز (PowerShell): `[Convert]::ToBase64String([IO.File]::ReadAllBytes("release.p12"))`.
+
+- **نسخهٔ پشتیبان بگیرید.** اگر keystore یا رمزها گم شوند، دیگر نمی‌توان آپدیت داد و کاربران باید حذف و نصب کنند. فایل keystore را هرگز commit نکنید.
+- اگر Secrets تنظیم نشده باشند، job اندروید با پیام «Release signing secrets missing» متوقف می‌شود؛ عمداً به کلید debug برنمی‌گردد.
+- **نکتهٔ انتقال:** APKهای قبلی با کلید دیگری امضا شده‌اند. روی اولین نسخه‌ای که با keystore جدید ساخته می‌شود **یک بار** باید اپ قبلی حذف و نصب شود. از آن به بعد آپدیت بدون حذف کار می‌کند.
+- job اندروید در summary، گواهی امضا و `package` (شامل `versionCode`) را چاپ می‌کند تا بتوانید بررسی کنید.
 
 ## ۶. اجرای اول و تنظیمات
 
@@ -149,7 +181,8 @@ flutter build windows --release
 | Job | کار | Artifact |
 |-----|-----|----------|
 | `server-test` | `npm ci` و `npm test` برای سرور | — |
-| `android` | `flutter analyze`، ساخت APK | `android-apk` |
+| `dart-test` | `flutter analyze` (خروجی کامل در summary و artifact) و تست سرور Dart | `dart-analyze-log` |
+| `android` | ساخت APK با keystore ثابت و `versionCode` = شماره run | `android-apk` |
 | `windows` | ساخت ویندوز، کپی `server` با `node_modules`، `node.exe` پرتابل و تست دود آن | `windows-release` |
 
 `android` و `windows` فقط بعد از موفقیت `server-test` اجرا می‌شوند.
