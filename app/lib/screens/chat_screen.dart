@@ -39,6 +39,7 @@ class _ChatScreenState extends State<ChatScreen> {
   late final RoomController _room;
   late final StreamSubscription<RoomEvent> _eventSub;
   final TextEditingController _input = TextEditingController();
+  final FocusNode _inputFocus = FocusNode();
   final ScrollController _scroll = ScrollController();
   final Map<String, GlobalKey> _itemKeys = {};
   ReplyRef? _replyTo;
@@ -49,6 +50,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    _inputFocus.addListener(_onInputFocus);
     final app = AppScope.read(context);
     _room = RoomController(
       ws: app.ws,
@@ -69,6 +71,8 @@ class _ChatScreenState extends State<ChatScreen> {
     // Leaving the screen leaves the room and drops the room key from memory.
     _room.leave();
     _room.dispose();
+    _inputFocus.removeListener(_onInputFocus);
+    _inputFocus.dispose();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -453,6 +457,15 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
     _pop();
+  }
+
+  /// When the message field gets focus the keyboard opens and shrinks the list.
+  /// Keep the newest message in view once the keyboard has finished animating.
+  void _onInputFocus() {
+    if (!_inputFocus.hasFocus) return;
+    Future.delayed(const Duration(milliseconds: 350), () {
+      if (mounted && _inputFocus.hasFocus) _scrollToEnd();
+    });
   }
 
   void _scrollToEnd({bool animate = true}) {
@@ -1039,6 +1052,8 @@ class _ChatScreenState extends State<ChatScreen> {
               child: const Icon(Icons.arrow_downward),
             )
           : null,
+      // The composer is the bottom bar: it must rise with the keyboard, not hide behind it.
+      resizeToAvoidBottomInset: true,
       bottomNavigationBar: Material(
         color: p.surface,
         child: SafeArea(
@@ -1105,6 +1120,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         onKeyEvent: _onInputKey,
                         child: TextField(
                           controller: _input,
+                          focusNode: _inputFocus,
                           enabled: _room.canSend,
                           minLines: 1,
                           maxLines: 4,
