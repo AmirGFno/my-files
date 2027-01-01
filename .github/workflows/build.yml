@@ -51,7 +51,8 @@ jobs:
         working-directory: app
         shell: bash
         run: |
-          set -o pipefail
+          # Keep going after a failing analyze, so the summary and annotations still run.
+          set +e
           # Full analyzer output goes to analyze.log (kept as an artifact) and to the log.
           flutter analyze --no-fatal-infos 2>&1 | tee analyze.log
           code=${PIPESTATUS[0]}
