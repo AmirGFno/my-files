@@ -19,13 +19,15 @@ jobs:
     name: Push project to local-chat
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Job-level env may not use the runner context, so paths are built in the
+    # steps from $RUNNER_TEMP. The secret is passed only to the steps that use it.
     env:
       TARGET_REPO: AmirGFno/local-chat
       TARGET_BRANCH: main
-      STAGE: ${{ runner.temp }}/local-chat-out
-      LOCAL_CHAT_PAT: ${{ secrets.LOCAL_CHAT_PAT }}
     steps:
       - name: Check token
+        env:
+          LOCAL_CHAT_PAT: ${{ secrets.LOCAL_CHAT_PAT }}
         run: |
           set -euo pipefail
           if [ -z "${LOCAL_CHAT_PAT:-}" ]; then
@@ -43,6 +45,7 @@ jobs:
       - name: Stage the project files
         run: |
           set -euo pipefail
+          STAGE="$RUNNER_TEMP/local-chat-out"
           rm -rf "$STAGE"
           mkdir -p "$STAGE"
           # Only these paths are copied. Anything else stays behind.
@@ -68,8 +71,11 @@ jobs:
           fi
 
       - name: Commit and push
+        env:
+          LOCAL_CHAT_PAT: ${{ secrets.LOCAL_CHAT_PAT }}
         run: |
           set -euo pipefail
+          STAGE="$RUNNER_TEMP/local-chat-out"
           cd "$STAGE"
           git init -q
           git branch -M "$TARGET_BRANCH"
@@ -85,6 +91,7 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
+          STAGE="$RUNNER_TEMP/local-chat-out"
           {
             echo "## Transferred to ${TARGET_REPO}"
             echo ""
