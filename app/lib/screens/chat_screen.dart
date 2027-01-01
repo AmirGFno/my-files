@@ -632,7 +632,9 @@ class _ChatScreenState extends State<ChatScreen> {
     final file = item.file;
     final canCopy = item.text != null;
     final canPreview = file != null && (_isImage(file) || _isText(file));
-    final mine = _room.isMine(item);
+    // Deletion rights follow the session id, exactly as the host checks them. A
+    // user code is public (anyone can show it), so it never grants rights.
+    final mine = item.senderId == _room.selfId;
     final canDeleteAll = mine || _room.canManage;
 
     final choice = await showMenu<String>(
