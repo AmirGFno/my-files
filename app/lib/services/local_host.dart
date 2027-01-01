@@ -109,7 +109,7 @@ class LocalHost {
       'tun', 'tap', 'vpn', 'wintun', 'singbox', 'sing-box', 'wireguard', 'tailscale',
       'zerotier', 'virtual', 'vethernet', 'hyper-v', 'wsl', 'docker', 'loopback', 'bluetooth',
     ];
-    const prefixes = ['rmnet', 'ccmni', 'v4-', 'clat', 'dummy', 'ip6tnl', 'sit', 'pdp', 'lo'];
+    const prefixes = ['rmnet', 'ccmni', 'v4-', 'clat', 'dummy', 'ip6tnl', 'sit', 'pdp'];
     return markers.any((m) => n.contains(m)) || prefixes.any((m) => n.startsWith(m));
   }
 

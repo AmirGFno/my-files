@@ -285,12 +285,9 @@ class _ChatScreenState extends State<ChatScreen> {
   /// Owner only: choose the room logo. The host checks the owner token.
   Future<void> _pickLogo() async {
     if (!_room.canManage) return;
-    final picked = await pickRoomIcon(
-      context,
-      current: _room.roomIcon,
-      palette: AppScope.read(context).palette,
-    );
-    if (picked == null || picked == _room.roomIcon) return;
+    final palette = AppScope.read(context).palette;
+    final picked = await pickRoomIcon(context, current: _room.roomIcon, palette: palette);
+    if (!mounted || picked == null || picked == _room.roomIcon) return;
     if (!_room.setRoomIcon(picked)) _snack(S.t('notConnected'));
   }
 
