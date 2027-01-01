@@ -132,7 +132,9 @@ test('join_room returns members with public keys, keyHolderId and member_joined'
   send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
   const joinedA = await next(a.ws, 'room_joined');
   assert.equal(joinedA.keyHolderId, null);
-  assert.deepEqual(joinedA.members, [{ clientId: a.clientId, name: 'Ali', publicKey: a.publicKey, isOwner: true }]);
+  assert.deepEqual(joinedA.members, [
+    { clientId: a.clientId, name: 'Ali', publicKey: a.publicKey, isOwner: true, userCode: null },
+  ]);
   assert.deepEqual(joinedA.history, []);
 
   const b = await joinAs('Sara');
@@ -936,4 +938,49 @@ test('room logo: new rooms start with chat, only the owner changes it, and membe
   assert.equal(both.roomIcon, 'moon');
   assert.equal(both.deletedMessageMode, 'hide');
   [owner, guest, late].forEach((x) => x.ws.close());
+});
+
+async function joinWithCode(name, userCode) {
+  const ws = await connect();
+  const pk = publicKey();
+  send(ws, { type: 'join', name, publicKey: pk, userCode });
+  const welcome = await next(ws, 'welcome');
+  return { ws, clientId: welcome.clientId, publicKey: pk, name };
+}
+
+test('user code: same code after reconnect; messages and members carry it', async () => {
+  const owner = await joinWithCode('Ali', 'U-ABC123');
+  const roomId = await createRoom(owner);
+  send(owner.ws, { type: 'join_room', roomId, publicKey: owner.publicKey });
+  await next(owner.ws, 'room_joined');
+
+  // New session (reconnect) with the same code.
+  owner.ws.close();
+  const again = await joinWithCode('Ali', 'U-ABC123');
+  send(again.ws, { type: 'join_room', roomId, publicKey: again.publicKey });
+  const joined = await next(again.ws, 'room_joined');
+  assert.equal(joined.members[0].userCode, 'U-ABC123');
+  assert.notEqual(again.clientId, owner.clientId, 'session id changes, user code does not');
+
+  const watcher = await joinAs('Sara');
+  send(watcher.ws, { type: 'join_room', roomId, publicKey: watcher.publicKey });
+  await next(watcher.ws, 'room_joined');
+  await next(again.ws, 'member_joined');
+
+  send(again.ws, { type: 'message', roomId, ...envelope({ id: 'uc-1' }) });
+  const got = await next(watcher.ws, 'message', (m) => m.id === 'uc-1');
+  assert.equal(got.senderCode, 'U-ABC123');
+  assert.equal(got.senderId, again.clientId);
+  [again, watcher].forEach((x) => x.ws.close());
+});
+
+test('user code: invalid values are ignored', async () => {
+  for (const bad of ['', 'U-abc', 'X-ABC123', 'U-ABC 123', 42, 'U-' + 'A'.repeat(17)]) {
+    const client = await joinWithCode('Ali', bad);
+    const roomId = await createRoom(client);
+    send(client.ws, { type: 'join_room', roomId, publicKey: client.publicKey });
+    const joined = await next(client.ws, 'room_joined');
+    assert.equal(joined.members[0].userCode, null, `rejected: ${JSON.stringify(bad)}`);
+    client.ws.close();
+  }
 });

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -70,6 +71,22 @@ class SettingsStore {
   }
 
   /// Android only: whether this phone runs the chat host. Default: off.
+  static const _userCodeKey = 'userCode';
+  static final RegExp _userCodeRe = RegExp(r'^U-[A-Za-z0-9]{6,16}$');
+  static const _codeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+  /// The permanent user code of this device. Created once, then kept: it does
+  /// not change on reconnect, restart, or update.
+  Future<String> loadOrCreateUserCode() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(_userCodeKey);
+    if (saved != null && _userCodeRe.hasMatch(saved)) return saved;
+    final random = Random.secure();
+    final code = 'U-${List.generate(8, (_) => _codeAlphabet[random.nextInt(_codeAlphabet.length)]).join()}';
+    await prefs.setString(_userCodeKey, code);
+    return code;
+  }
+
   Future<bool> loadPhoneHost() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getBool(_phoneHostKey) ?? false;

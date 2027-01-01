@@ -74,6 +74,9 @@ class AppController extends ChangeNotifier {
   /// The user wants the host on (kept across restarts on Android).
   bool hostEnabled = false;
 
+  /// Permanent identity of this device (see SettingsStore.loadOrCreateUserCode).
+  String userCode = '';
+
   /// True while the host is starting or stopping.
   bool hostBusy = false;
 
@@ -122,6 +125,7 @@ class AppController extends ChangeNotifier {
     S.setLanguage(language);
     font = await _store.loadFont();
     saveFilesLocally = await _store.loadSaveFilesLocally();
+    userCode = await _store.loadOrCreateUserCode();
     for (final t in const ['hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight']) {
       final bg = await _store.loadChatBackground(t);
       if (bg != null) chatBackgrounds[t] = bg;
@@ -219,7 +223,7 @@ class AppController extends ChangeNotifier {
         await _refreshLocalAddress();
       }
       progress = null;
-      await ws.connect(url, userName, crypto.publicKeyB64);
+      await ws.connect(url, userName, crypto.publicKeyB64, userCode: userCode);
       _watchTombstones();
       host = url;
       name = userName;

@@ -59,11 +59,16 @@ class _Client {
   Future<void> close() => ws.close();
 }
 
-Future<_Client> _join(int port, String name) async {
+Future<_Client> _join(int port, String name, {String? userCode}) async {
   final ws = await WebSocket.connect('ws://127.0.0.1:$port');
   final key = _publicKey();
   final client = _Client(ws, key);
-  client.send({'type': 'join', 'name': name, 'publicKey': key});
+  client.send({
+    'type': 'join',
+    'name': name,
+    'publicKey': key,
+    if (userCode != null) 'userCode': userCode,
+  });
   final welcome = await client.next('welcome');
   expect(welcome['protocol'], kServerProtocolVersion);
   client.clientId = welcome['clientId'] as String;
@@ -517,6 +522,24 @@ void main() {
     for (final c in [owner, member, late]) {
       await c.close();
     }
+  });
+
+  test('user code: carried on messages and member views; invalid codes ignored', () async {
+    final owner = await _join(server.boundPort, 'owner', userCode: 'U-ABC123');
+    final room = await _createRoom(owner, 'codes');
+    final member = await _join(server.boundPort, 'member', userCode: 'not a code');
+    await _joinRoom(member, room.roomId);
+    final joined = await owner.next('member_joined');
+    expect((joined['member'] as Map)['userCode'], isNull);
+
+    owner.send({'type': 'message', 'roomId': room.roomId, ..._envelope('code-1')});
+    final got = await member.next('message', (m) => m['id'] == 'code-1');
+    expect(got['senderCode'], 'U-ABC123');
+    expect(got['senderId'], owner.clientId);
+    await owner.next('message', (m) => m['id'] == 'code-1');
+
+    await owner.close();
+    await member.close();
   });
 }
 

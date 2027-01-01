@@ -44,6 +44,8 @@ const int _aesMacBytes = 16;
 final RegExp _roomIdPattern =
     RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
 final RegExp _fileIdPattern = RegExp(r'^[0-9a-f]{32}$');
+// A device's permanent user code: "U-" plus 6 to 16 letters or digits.
+final RegExp _userCodePattern = RegExp(r'^U-[A-Za-z0-9]{6,16}$');
 final RegExp _base64Re = RegExp(r'^[A-Za-z0-9+/]+={0,2}$');
 
 /// True when [value] is base64 that decodes to exactly [bytes] bytes.
@@ -87,14 +89,16 @@ class _Client {
   String? name;
   String? publicKey;
   String? roomId;
+  String? userCode;
 }
 
 class _Member {
-  _Member(this.clientId, this.name, this.publicKey);
+  _Member(this.clientId, this.name, this.publicKey, {this.userCode});
 
   final String clientId;
   final String name;
   final String publicKey;
+  final String? userCode;
 }
 
 class _Transfer {
@@ -262,6 +266,9 @@ class ChatServer {
       }
       client.name = name;
       client.publicKey = data['publicKey'] as String;
+      // Optional and kept only when well-formed; older apps send no code.
+      final code = data['userCode'];
+      client.userCode = code is String && _userCodePattern.hasMatch(code) ? code : null;
       return _send(client, {
         'type': 'welcome',
         'clientId': clientId,
@@ -461,7 +468,7 @@ class ChatServer {
       ownerId: client.id,
     );
     _rooms[room.id] = room;
-    room.members[client.id] = _Member(client.id, client.name!, client.publicKey!);
+    room.members[client.id] = _Member(client.id, client.name!, client.publicKey!, userCode: client.userCode);
     client.roomId = room.id;
     _send(client, {
       'type': 'room_created',
@@ -485,7 +492,7 @@ class ChatServer {
     if (client.roomId == room.id) {
       final member = room.members[client.id];
       if (member != null) {
-        room.members[client.id] = _Member(member.clientId, member.name, data['publicKey'] as String);
+        room.members[client.id] = _Member(member.clientId, member.name, data['publicKey'] as String, userCode: client.userCode);
       }
       final holder = room.ownerId == client.id && room.members.length == 1
           ? null
@@ -496,7 +503,7 @@ class ChatServer {
     _leaveCurrentRoom(client.id);
 
     final keyHolderId = _keyHolderFor(room, client.id);
-    final member = _Member(client.id, client.name!, data['publicKey'] as String);
+    final member = _Member(client.id, client.name!, data['publicKey'] as String, userCode: client.userCode);
     room.members[client.id] = member;
     client.roomId = room.id;
 
@@ -534,6 +541,7 @@ class ChatServer {
       'roomId': room.id,
       'senderId': client.id,
       'senderName': client.name,
+      'senderCode': client.userCode,
       'timestamp': timestamp,
       'iv': data['iv'],
       'ciphertext': data['ciphertext'],
@@ -640,6 +648,7 @@ class ChatServer {
       'roomId': room.id,
       'senderId': client.id,
       'senderName': client.name,
+      'senderCode': client.userCode,
       'timestamp': timestamp,
       'iv': data['iv'],
       'ciphertext': data['ciphertext'],
@@ -793,6 +802,7 @@ class ChatServer {
         'name': member.name,
         'publicKey': member.publicKey,
         'isOwner': room.ownerId == member.clientId,
+        'userCode': member.userCode,
       };
 
   Map<String, dynamic> _roomJoinedPayload(_Room room, String? keyHolderId, bool isOwner) => {

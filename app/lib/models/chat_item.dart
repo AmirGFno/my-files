@@ -55,6 +55,7 @@ class ChatItem {
     required this.iv,
     required this.ciphertext,
     required this.mac,
+    this.senderCode,
   });
 
   factory ChatItem.fromJson(Map<String, dynamic> json) {
@@ -66,6 +67,7 @@ class ChatItem {
       iv: json['iv'] as String,
       ciphertext: json['ciphertext'] as String,
       mac: json['mac'] as String,
+      senderCode: json['senderCode'] as String?,
     )..transferId = json['transferId'] as String?;
   }
 
@@ -78,11 +80,14 @@ class ChatItem {
         'iv': iv,
         'ciphertext': ciphertext,
         'mac': mac,
+        if (senderCode != null) 'senderCode': senderCode,
         if (transferId != null) 'transferId': transferId,
       };
 
   final String id;
   final String senderId;
+  /// The sender's permanent user code (null for messages from older apps).
+  final String? senderCode;
   final String senderName;
   final int timestamp;
   final String iv;

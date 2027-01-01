@@ -330,7 +330,10 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                       title: Text(m.name.isEmpty ? '…' : m.name),
                       subtitle: Text(
-                        m.isOwner ? S.t('ownerBadge') : S.t('memberOnline'),
+                        [
+                          m.isOwner ? S.t('ownerBadge') : S.t('memberOnline'),
+                          if (m.userCode != null) m.userCode!,
+                        ].join(' · '),
                         style: TextStyle(color: m.isOwner ? p.accent : p.textMuted, fontSize: 12),
                       ),
                       trailing: _room.canManage && !m.isOwner && m.clientId != _room.selfId
@@ -581,7 +584,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final file = item.file;
     final canCopy = item.text != null;
     final canPreview = file != null && (_isImage(file) || _isText(file));
-    final mine = item.senderId == _room.selfId;
+    final mine = _room.isMine(item);
     final canDeleteAll = mine || _room.canManage;
 
     final choice = await showMenu<String>(

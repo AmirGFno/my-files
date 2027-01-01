@@ -44,6 +44,7 @@ class RoomMember {
     required this.name,
     required this.publicKey,
     this.isOwner = false,
+    this.userCode,
   });
 
   factory RoomMember.fromJson(Map<String, dynamic> json) {
@@ -52,6 +53,7 @@ class RoomMember {
       name: json['name']?.toString() ?? '',
       publicKey: json['publicKey'] as String,
       isOwner: json['isOwner'] == true,
+      userCode: json['userCode'] as String?,
     );
   }
 
@@ -59,6 +61,8 @@ class RoomMember {
   final String name;
   final String publicKey;
   final bool isOwner;
+  /// Permanent user code of this member (null for older apps).
+  final String? userCode;
 }
 
 /// A one-off notice for the chat screen (snackbar), optionally closing the room.
@@ -205,6 +209,15 @@ class RoomController extends ChangeNotifier {
   Stream<RoomEvent> get events => _events.stream;
 
   String? get selfId => ws.clientId;
+
+  /// True when [item] was written by this device. Uses the permanent code when
+  /// the message has one (so it survives restarts); older messages fall back to
+  /// the session id, which is only valid in the session that sent them.
+  bool isMine(ChatItem item) {
+    final code = ws.userCode;
+    if (item.senderCode != null && code != null) return item.senderCode == code;
+    return item.senderId == selfId;
+  }
 
   bool get joined => joinState == JoinState.joined;
 
@@ -649,6 +662,7 @@ class RoomController extends ChangeNotifier {
     final stub = <String, dynamic>{
       'id': item.id,
       'senderId': item.senderId,
+      if (item.senderCode != null) 'senderCode': item.senderCode,
       'senderName': item.senderName,
       'timestamp': item.timestamp,
       'iv': '',
@@ -790,6 +804,7 @@ class RoomController extends ChangeNotifier {
     final item = ChatItem(
       id: id,
       senderId: me,
+      senderCode: ws.userCode,
       senderName: '',
       timestamp: timestamp,
       iv: meta.iv,
@@ -1120,6 +1135,7 @@ class RoomController extends ChangeNotifier {
     final item = ChatItem(
       id: id,
       senderId: me,
+      senderCode: ws.userCode,
       senderName: '',
       timestamp: timestamp,
       iv: blob.iv,

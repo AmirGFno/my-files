@@ -32,6 +32,8 @@ const MAX_WS_PAYLOAD_BYTES = 32 * 1024 * 1024;
 // A history chunk is a batch of saved records. The client keeps batches small,
 // except that one large file record may fill a chunk on its own.
 const ROOM_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// A device's permanent user code: "U-" plus 6 to 16 letters or digits.
+const USER_CODE_PATTERN = /^U-[A-Za-z0-9]{6,16}$/;
 const MAX_HISTORY_CHUNK_CHARS = MAX_CIPHERTEXT_LENGTH + 1024 * 1024;
 const MAX_WRAPPED_KEY_LENGTH = 256; // base64 characters
 
@@ -230,6 +232,7 @@ function createChatServer({
       name: member.name,
       publicKey: member.publicKey,
       isOwner: room.ownerId === member.clientId,
+      userCode: member.userCode ?? null,
     };
   }
 
@@ -295,7 +298,7 @@ function createChatServer({
     // Send small frames right away instead of waiting to batch them (Nagle).
     req.socket.setNoDelay(true);
     const clientId = randomUUID();
-    clients.set(clientId, { ws, name: null, publicKey: null, roomId: null });
+    clients.set(clientId, { ws, name: null, publicKey: null, roomId: null, userCode: null });
 
     ws.on('message', (raw, isBinary) => {
       if (isBinary) return handleFileChunk(ws, clientId, Buffer.from(raw));
@@ -313,6 +316,10 @@ function createChatServer({
         }
         client.name = name;
         client.publicKey = data.publicKey;
+        // Optional and kept only when well-formed; older apps send no code.
+        client.userCode = typeof data.userCode === 'string' && USER_CODE_PATTERN.test(data.userCode)
+          ? data.userCode
+          : null;
         // protocol lets the app detect an old server still running on the port.
         return send(ws, {
           type: 'welcome',
@@ -362,7 +369,12 @@ function createChatServer({
             deletedMessageIds: new Set(),
           };
           rooms.set(room.id, room);
-          room.members.set(clientId, { clientId, name: client.name, publicKey: client.publicKey });
+          room.members.set(clientId, {
+            clientId,
+            name: client.name,
+            publicKey: client.publicKey,
+            userCode: client.userCode,
+          });
           client.roomId = room.id;
           return send(ws, {
             type: 'room_created',
@@ -399,7 +411,7 @@ function createChatServer({
           leaveCurrentRoom(clientId);
 
           const keyHolderId = keyHolderFor(room, clientId);
-          const member = { clientId, name: client.name, publicKey: data.publicKey };
+          const member = { clientId, name: client.name, publicKey: data.publicKey, userCode: client.userCode };
           room.members.set(clientId, member);
           client.roomId = room.id;
 
@@ -527,6 +539,7 @@ function createChatServer({
             roomId: room.id,
             senderId: clientId,
             senderName: client.name,
+            senderCode: client.userCode,
             timestamp: data.timestamp,
             iv: data.iv,
             ciphertext: data.ciphertext,
@@ -612,6 +625,7 @@ function createChatServer({
             roomId: room.id,
             senderId: clientId,
             senderName: client.name,
+            senderCode: client.userCode,
             timestamp: data.timestamp,
             iv: data.iv,
             ciphertext: data.ciphertext,
