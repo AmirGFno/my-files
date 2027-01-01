@@ -112,6 +112,11 @@ class S {
       'fa': 'آدرس این دستگاه برای دیگران',
       'en': 'This device’s address for others',
     },
+    'webGuestAddressTitle': {'fa': 'آدرس مهمان در مرورگر', 'en': 'Guest address in a browser'},
+    'webGuestHint': {
+      'fa': 'دستگاه‌های دیگر با این آدرس، بدون نصب برنامه، در مرورگر وارد گفتگو می‌شوند.',
+      'en': 'Other devices open this address in a browser to join as guests, without the app.',
+    },
     'copy': {'fa': 'کپی', 'en': 'Copy'},
     'copied': {'fa': 'کپی شد', 'en': 'Copied'},
     'localServerNotBundled': {

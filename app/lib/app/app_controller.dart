@@ -68,6 +68,9 @@ class AppController extends ChangeNotifier {
   /// Windows only: this machine's address for other devices, e.g. ws://192.168.1.50:8080.
   String? localAddress;
 
+  /// The same host as a web page for guests: http://192.168.1.50:8080 (null when not hosting).
+  String? localWebAddress;
+
   /// The chat host on this device: the port it answers on, or null when it is off.
   int? hostPort;
 
@@ -177,10 +180,12 @@ class AppController extends ChangeNotifier {
     final port = hostPort;
     if (port == null) {
       localAddress = null;
+      localWebAddress = null;
       return;
     }
     final ip = await localHost.preferredLanIp();
     localAddress = ip == null ? null : 'ws://$ip:$port';
+    localWebAddress = ip == null ? null : 'http://$ip:$port';
   }
 
   /// Checks whether a host answers on this device (it may be from an earlier run).
@@ -365,6 +370,7 @@ class AppController extends ChangeNotifier {
       hostPort = null;
       hostEnabled = false;
       localAddress = null;
+      localWebAddress = null;
       _stopWatchingHostAddress();
     } on LocalHostException catch (e) {
       hostError = e.message;
