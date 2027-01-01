@@ -32,7 +32,7 @@ class SettingsStore {
 
   /// Older builds saved the purple theme as 'purple'; it is now 'bluepink'.
   static String _migrateTheme(String? saved) {
-    const known = {'hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight'};
+    const known = {'hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight', 'glass'};
     if (saved == 'purple') return 'bluepink';
     return saved != null && known.contains(saved) ? saved : 'clean';
   }

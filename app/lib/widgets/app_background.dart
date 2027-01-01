@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app/app_controller.dart';
 import 'chat_backgrounds.dart';
+import 'glass.dart';
 
 /// Screen background for lists, settings and connecting screens. It uses the
 /// same background the user picked for chats (ChatBackground), so every screen
@@ -28,14 +29,13 @@ class Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = AppScope.of(context).palette;
-    return Container(
+    return GlassFill(
+      palette: p,
+      color: p.surface,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: p.border),
       padding: padding,
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: p.border),
-        boxShadow: p.dark ? [BoxShadow(color: p.glow, blurRadius: 18)] : [BoxShadow(color: p.glow.withValues(alpha: 0.08), blurRadius: 12, offset: const Offset(0, 4))],
-      ),
+      shadows: p.dark ? [BoxShadow(color: p.glow, blurRadius: 18)] : [BoxShadow(color: p.glow.withValues(alpha: 0.08), blurRadius: 12, offset: const Offset(0, 4))],
       child: child,
     );
   }

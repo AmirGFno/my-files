@@ -110,6 +110,8 @@ class AppController extends ChangeNotifier {
         return 'gradient';
       case 'neonlight':
         return 'circuit';
+      case 'glass':
+        return 'plain';
       default:
         return 'dots';
     }

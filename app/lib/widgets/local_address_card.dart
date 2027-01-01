@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
+import 'glass.dart';
 
 /// Shows this Windows machine's address for other devices, with a copy button.
 class LocalAddressCard extends StatefulWidget {
@@ -28,13 +29,12 @@ class _LocalAddressCardState extends State<LocalAddressCard> {
   @override
   Widget build(BuildContext context) {
     final p = AppScope.of(context).palette;
-    return Container(
+    return GlassFill(
+      palette: p,
+      color: p.card,
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: p.card,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: p.border),
-      ),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: p.border),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

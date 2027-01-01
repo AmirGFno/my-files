@@ -40,6 +40,7 @@ class S {
     'themeBluePink': {'fa': 'آبی و صورتی', 'en': 'Blue & Pink'},
     'themeMono': {'fa': 'سیاه و سفید', 'en': 'Black & white'},
     'themeNeonLight': {'fa': 'نئون روشن', 'en': 'Neon Light'},
+    'themeGlass': {'fa': 'شیشه‌ای', 'en': 'Glass'},
     'themeNormalDark': {'fa': 'تیره', 'en': 'Dark'},
     'confirmSendFileTitle': {'fa': 'ارسال فایل', 'en': 'Send file'},
     'confirmSendFileBody': {
