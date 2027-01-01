@@ -269,6 +269,14 @@ class S {
     'deleteFromDevice': {'fa': 'حذف از این دستگاه', 'en': 'Delete from this device'},
     'roomRestored': {'fa': 'چت بازیابی شد', 'en': 'Chat restored'},
     'restoreFailed': {'fa': 'بازیابی انجام نشد', 'en': 'Restore failed'},
+    'fileMissingLocally': {
+      'fa': 'داده فایل روی این دستگاه پیدا نشد.',
+      'en': 'The file data is missing on this device.',
+    },
+    'fileNotStored': {
+      'fa': 'فایل روی این دستگاه ذخیره نشد؛ بعد از بستن برنامه در دسترس نیست.',
+      'en': 'The file could not be saved on this device; it will not be there after the app restarts.',
+    },
     'roomDeletedByHost': {
       'fa': 'این چت روی سرور حذف شده و از این دستگاه پاک شد.',
       'en': 'This chat was deleted on the host and has been removed from this device.',

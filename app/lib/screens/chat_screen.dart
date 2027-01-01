@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -762,12 +763,18 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _saveFile(FileRef file) async {
     try {
-      final saved = await FilePicker.platform.saveFile(
+      final path = await FilePicker.platform.saveFile(
         dialogTitle: S.t('saveFile'),
         fileName: file.name,
         bytes: file.bytes,
       );
-      if (saved != null) _snack(S.t('fileSaved'));
+      if (path == null) return; // The user cancelled the dialog.
+      if (_isDesktop) {
+        // Windows, Linux and macOS: the picker only returns the chosen path. Write
+        // the bytes here so the file is really there, then report success.
+        await File(path).writeAsBytes(file.bytes, flush: true);
+      }
+      _snack(S.t('fileSaved'));
     } catch (_) {
       _snack(S.t('fileSaveFailed'));
     }
@@ -1046,6 +1053,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             child: _Bubble(
                               item: item,
                               mine: item.senderId == me,
+                              filesSaved: _room.saveFilesLocally(),
                               palette: p,
                               onMenu: (pos) => _showMenu(item, pos),
                               onQuoteTap: _jumpTo,
@@ -1269,6 +1277,7 @@ class _Bubble extends StatelessWidget {
   const _Bubble({
     required this.item,
     required this.mine,
+    required this.filesSaved,
     required this.palette,
     required this.onMenu,
     required this.onQuoteTap,
@@ -1279,6 +1288,8 @@ class _Bubble extends StatelessWidget {
 
   final ChatItem item;
   final bool mine;
+  /// Whether this device keeps file data (the "save files locally" setting).
+  final bool filesSaved;
   final Palette palette;
   final void Function(Offset globalPosition) onMenu;
   final void Function(String id) onQuoteTap;
@@ -1325,8 +1336,10 @@ class _Bubble extends StatelessWidget {
           S.t('fileNotSaved'),
           style: TextStyle(color: p.textMuted, fontStyle: FontStyle.italic),
         ),
+      // A file record whose data is not here. With saving on, the data should be
+      // here, so say it is missing; with saving off, it was never kept.
       ItemState.ready when item.transferId != null => Text(
-          S.t('fileNotSaved'),
+          S.t(filesSaved ? 'fileMissingLocally' : 'fileNotSaved'),
           style: TextStyle(color: p.textMuted, fontStyle: FontStyle.italic),
         ),
       ItemState.ready => LinkedText(
