@@ -81,6 +81,8 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
       return;
     }
     if (_timer == null) _startTimer();
+    // The Wi-Fi address can change while the host runs; re-read it each tick.
+    unawaited(_app.refreshHostAddress());
     if (_app.phase != Phase.connected) return;
     _refresh();
   }

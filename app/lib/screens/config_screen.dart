@@ -196,7 +196,6 @@ class _ConfigScreenState extends State<ConfigScreen> {
   }
 }
 
-/// A labeled dropdown used for the background and font choices.
 /// The chat host on this device: status, start and stop, and the address
 /// other devices use. Windows and Android share this section.
 class _HostSection extends StatelessWidget {
@@ -206,6 +205,11 @@ class _HostSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Rebuilds on every host change, so the status and buttons stay live.
+    return ListenableBuilder(listenable: app, builder: (context, _) => _content(context));
+  }
+
+  Widget _content(BuildContext context) {
     final p = app.palette;
     final running = app.hostRunning;
     final String status;
