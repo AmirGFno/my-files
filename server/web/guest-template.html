@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local chat — guest</title>
+<style>
+  :root { color-scheme: light dark; --bg: #eef2fb; --card: #ffffff; --text: #111827; --muted: #4b5563;
+    --accent: #4f46e5; --mine: #dde4ff; --border: #d6dbe8; --bad: #dc2626; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1115; --card: #1e222b; --text: #e5e7eb; --muted: #9ca3af; --accent: #818cf8; --mine: #1e3a5f; --border: #2e3440; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, Tahoma, "Segoe UI", Vazirmatn, Arial, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--card); }
+  h1 { font-size: 17px; margin: 0; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  input { flex: 1; min-width: 0; font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+  .btn { font: inherit; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; white-space: nowrap; }
+  .btn.ghost { background: transparent; color: var(--accent); }
+  .err { color: var(--bad); min-height: 1.2em; font-size: 13px; margin-top: 6px; }
+  .status { font-size: 13px; color: var(--muted); }
+  .status.bad { color: var(--bad); }
+  ul { list-style: none; margin: 0; padding: 0; }
+  .room { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .room:last-child { border-bottom: 0; }
+  .room-name { font-weight: 600; }
+  .room-meta, .empty { font-size: 13px; color: var(--muted); }
+  .room-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .room-sub { font-size: 13px; color: var(--muted); }
+  .key-state { font-size: 13px; color: var(--muted); min-height: 1.2em; margin-bottom: 6px; }
+  #messages { height: 52vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 4px; }
+  .msg { max-width: 80%; padding: 8px 10px; border-radius: 12px; background: var(--card); border: 1px solid var(--border); }
+  .msg.mine { align-self: flex-end; background: var(--mine); }
+  .msg.other { align-self: flex-start; }
+  .who { font-size: 12px; color: var(--accent); font-weight: 600; margin-bottom: 2px; }
+  .body { white-space: pre-wrap; word-break: break-word; }
+  .time { font-size: 11px; color: var(--muted); margin-top: 2px; text-align: end; }
+  .notice { align-self: center; font-size: 12px; color: var(--muted); padding: 2px 8px; }
+  #send-form { margin-top: 8px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <div class="row">
+    <span id="status" class="status"></span>
+    <button id="reconnect" class="btn ghost" type="button" hidden></button>
+  </div>
+</header>
+<main>
+  <section id="name-view" class="card">
+    <form id="name-form">
+      <label id="name-label" for="name"></label>
+      <div class="row">
+        <input id="name" maxlength="40" autocomplete="nickname">
+        <button id="enter" class="btn" type="submit"></button>
+      </div>
+      <div id="name-error" class="err"></div>
+    </form>
+  </section>
+
+  <section id="rooms-view" hidden>
+    <div class="card">
+      <div class="room-head">
+        <strong id="rooms-title"></strong>
+        <button id="refresh" class="btn ghost" type="button"></button>
+      </div>
+      <form id="create-form" class="row">
+        <input id="new-room" maxlength="60">
+        <button id="create" class="btn" type="submit"></button>
+      </form>
+    </div>
+    <div class="card">
+      <ul id="room-list"></ul>
+    </div>
+  </section>
+
+  <section id="room-view" hidden>
+    <div class="card">
+      <div class="room-head">
+        <div>
+          <div id="room-title" class="room-name"></div>
+          <div id="room-sub" class="room-sub"></div>
+        </div>
+        <button id="leave" class="btn ghost" type="button"></button>
+      </div>
+      <div id="key-state" class="key-state"></div>
+      <ul id="messages"></ul>
+      <form id="send-form" class="row">
+        <input id="text" maxlength="4000" autocomplete="off">
+        <button id="send" class="btn" type="submit"></button>
+      </form>
+    </div>
+  </section>
+</main>
+<script>
+/*VENDOR*/
+</script>
+<script>
+/*APP*/
+</script>
+</body>
+</html>

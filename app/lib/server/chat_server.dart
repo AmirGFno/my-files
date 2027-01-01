@@ -11,6 +11,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'guest_page.dart';
+
 const int kServerProtocolVersion = 3;
 
 const int _maxMessagesPerRoom = 100;
@@ -92,7 +94,28 @@ class _Client {
   String? publicKey;
   String? roomId;
   String? userCode;
+
+  /// True for a browser connection (it sends an Origin header). Browser
+  /// connections are guests: they may chat but not manage rooms.
+  bool browser = false;
 }
+
+/// Management commands a browser guest may not send (same list as server/index.js).
+const Set<String> _guestBlockedTypes = {
+  'delete_room',
+  'set_room_settings',
+  'rename_room',
+  'kick_member',
+  'delete_message',
+};
+
+/// Headers for the guest page (same as server/index.js).
+const Map<String, String> _guestPageHeaders = {
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy':
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'none'; base-uri 'none'; form-action 'none'",
+};
 
 class _Member {
   _Member(this.clientId, this.name, this.publicKey, {this.userCode});
@@ -186,16 +209,31 @@ class ChatServer {
 
   void _onRequest(HttpRequest request) {
     if (!WebSocketTransformer.isUpgradeRequest(request)) {
-      request.response
-        ..statusCode = HttpStatus.notFound
-        ..close();
+      _servePage(request);
       return;
     }
-    WebSocketTransformer.upgrade(request).then(_onConnection, onError: (_) {});
+    // A browser always sends Origin on a WebSocket connection; the app does not.
+    final browser = request.headers.value('origin') != null;
+    WebSocketTransformer.upgrade(request).then((ws) => _onConnection(ws, browser: browser), onError: (_) {});
   }
 
-  void _onConnection(WebSocket ws) {
-    final client = _Client(_uuid(), ws);
+  /// Plain GET: the guest web page on `/` (or `/guest`). Everything else is 404.
+  void _servePage(HttpRequest request) {
+    final response = request.response;
+    if (request.method == 'GET' && (request.uri.path == '/' || request.uri.path == '/guest')) {
+      response.statusCode = HttpStatus.ok;
+      response.headers.contentType = ContentType('text', 'html', charset: 'utf-8');
+      _guestPageHeaders.forEach(response.headers.set);
+      response.write(kGuestPageHtml);
+    } else {
+      response.statusCode = HttpStatus.notFound;
+      response.write('Not found');
+    }
+    response.close().catchError((_) {});
+  }
+
+  void _onConnection(WebSocket ws, {bool browser = false}) {
+    final client = _Client(_uuid(), ws)..browser = browser;
     _clients[client.id] = client;
     ws.listen(
       (data) => _onData(client, data),
@@ -280,6 +318,9 @@ class ChatServer {
     }
 
     if (client.name == null) return _sendError(client, 'Join first');
+    if (client.browser && _guestBlockedTypes.contains(type)) {
+      return _sendError(client, 'Guests cannot manage rooms');
+    }
 
     switch (type) {
       case 'list_rooms':
