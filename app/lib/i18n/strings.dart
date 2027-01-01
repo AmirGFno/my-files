@@ -301,6 +301,12 @@ class S {
     'membersCountLabel': {'fa': 'تعداد اعضا', 'en': 'Members'},
     'securityLabel': {'fa': 'وضعیت امنیت و کلید', 'en': 'Security and key status'},
     'renameRoom': {'fa': 'تغییر نام', 'en': 'Rename'},
+    'yourUserCode': {'fa': 'کد کاربری شما', 'en': 'Your user code'},
+    'userCodeHint': {
+      'fa': 'این کد ثابت است و هویت شما را در پیام‌ها نشان می‌دهد، حتی بعد از بستن اپ.',
+      'en': 'This code stays the same and identifies your messages, even after the app restarts.',
+    },
+    'userCodeCopied': {'fa': 'کد کاربری کپی شد.', 'en': 'User code copied.'},
     'memberOnline': {'fa': 'آنلاین', 'en': 'Online'},
     'leaveRoomList': {'fa': 'خروج از این دستگاه', 'en': 'Leave on this device'},
     'deleteRoom': {'fa': 'حذف روم', 'en': 'Delete room'},

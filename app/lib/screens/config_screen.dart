@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
@@ -107,6 +108,8 @@ class _ConfigScreenState extends State<ConfigScreen> {
                         enabled: !busy,
                         decoration: InputDecoration(labelText: S.t('nameLabel')),
                       ),
+                      _UserCodeSection(app: app),
+                      const SizedBox(height: 20),
                       if (LocalHost.supported) ...[
                         const SizedBox(height: 20),
                         _HostSection(app: app),
@@ -193,6 +196,49 @@ class _ConfigScreenState extends State<ConfigScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// This device's permanent user code: it identifies your messages after a restart.
+class _UserCodeSection extends StatelessWidget {
+  const _UserCodeSection({required this.app});
+
+  final AppController app;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = app.palette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(S.t('yourUserCode'), style: TextStyle(color: p.textMuted)),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: SelectableText(
+                app.userCode.isEmpty ? '—' : app.userCode,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 16),
+              ),
+            ),
+            IconButton(
+              tooltip: S.t('copy'),
+              icon: const Icon(Icons.copy_rounded),
+              onPressed: app.userCode.isEmpty
+                  ? null
+                  : () async {
+                      await Clipboard.setData(ClipboardData(text: app.userCode));
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(SnackBar(content: Text(S.t('userCodeCopied'))));
+                    },
+            ),
+          ],
+        ),
+        Text(S.t('userCodeHint'), style: TextStyle(color: p.textMuted, fontSize: 12)),
+      ],
     );
   }
 }

@@ -31,6 +31,9 @@ class WsService {
   /// The clientId the server assigned for this connection.
   String? clientId;
 
+  /// This device's permanent user code (sent on join).
+  String? userCode;
+
   /// Owner tokens of the rooms this device created or was restored as owner
   /// of (roomId -> token). Kept in memory only, for this app session.
   final Map<String, String> ownerTokens = {};
@@ -43,7 +46,8 @@ class WsService {
   bool get isConnected => status.value == ConnStatus.connected;
 
   /// Connects to [url], joins with [name] and [publicKey]. Throws on failure.
-  Future<void> connect(String url, String name, String publicKey) async {
+  Future<void> connect(String url, String name, String publicKey, {String? userCode}) async {
+    this.userCode = userCode;
     await disconnect();
     lastError = null;
     status.value = ConnStatus.connecting;
@@ -61,7 +65,12 @@ class WsService {
         cancelOnError: true,
       );
 
-      channel.sink.add(jsonEncode({'type': 'join', 'name': name, 'publicKey': publicKey}));
+      channel.sink.add(jsonEncode({
+        'type': 'join',
+        'name': name,
+        'publicKey': publicKey,
+        if (userCode != null) 'userCode': userCode,
+      }));
       await welcome.future.timeout(const Duration(seconds: 8));
       status.value = ConnStatus.connected;
     } catch (e) {
