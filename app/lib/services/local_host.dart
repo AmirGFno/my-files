@@ -76,15 +76,49 @@ class LocalHost {
   /// link-local and mobile-data addresses are skipped.
   Future<String?> preferredLanIp() async {
     final addresses = await _lanAddresses();
-    if (addresses.isEmpty) return null;
-    addresses.sort((a, b) => _score(a).compareTo(_score(b)));
-    return addresses.first.address.address;
+    return pickPreferredIp(addresses.map((e) => (name: e.name, ip: e.address.address)));
   }
 
-  /// Wi-Fi addresses always beat other adapters; within a group the home
-  /// range (192.168/16) beats 10/8, then 172.16/12, then anything else.
-  static int _score(({String name, InternetAddress address}) entry) =>
-      (_isWifiName(entry.name) ? 0 : 4) + _rank(entry.address.address);
+  /// Picks the address to show from (adapter name, IPv4) pairs. Pure, so it
+  /// can be tested without a network stack. Returns null for an empty list.
+  static String? pickPreferredIp(Iterable<({String name, String ip})> candidates) {
+    String? best;
+    var bestScore = 1 << 30;
+    for (final c in candidates) {
+      final score = _scoreOf(c.name, c.ip);
+      if (score < bestScore) {
+        bestScore = score;
+        best = c.ip;
+      }
+    }
+    return best;
+  }
+
+  /// Wi-Fi addresses come first, so a phone on a Wi-Fi network keeps the same
+  /// address as before. When only the hotspot is on, the hotspot address is
+  /// the one other devices can reach, so it beats every other adapter. Within
+  /// a group the home range (192.168/16) beats 10/8, then 172.16/12, then others.
+  static int _scoreOf(String name, String ip) {
+    final group = _isWifiName(name) ? 0 : (_isHotspotName(name) || isHotspotAddress(ip) ? 2 : 4);
+    return group + _rank(ip);
+  }
+
+  /// Hotspot adapter names: Android ap0 / swlan0 / softap*, and Windows
+  /// "Mobile Hotspot" / "Microsoft Wi-Fi Direct Virtual Adapter" style names.
+  static bool _isHotspotName(String name) {
+    final n = name.toLowerCase();
+    return RegExp(r'^ap\d+$').hasMatch(n) ||
+        n.startsWith('swlan') ||
+        n.contains('softap') ||
+        n.contains('hotspot') ||
+        n.contains('wi-fi direct');
+  }
+
+  /// Gateway addresses of a hotspot: Android (192.168.43.1), Wi-Fi Direct
+  /// (192.168.49.1), and any other x.1 in 192.168/16. A device's own address
+  /// is never x.1 on a client network, because the router takes that address.
+  static bool isHotspotAddress(String ip) =>
+      ip == '192.168.43.1' || ip == '192.168.49.1' || RegExp(r'^192\.168\.\d{1,3}\.1$').hasMatch(ip);
 
   /// Wi-Fi adapter names: Android wlan0, Windows "Wi-Fi" or "Wireless LAN".
   static bool _isWifiName(String name) {

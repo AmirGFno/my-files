@@ -148,6 +148,7 @@ class AppController extends ChangeNotifier {
       await startHost();
     }
     await refreshHostStatus();
+    if (hostPort != null) _watchHostAddress();
 
     if (host != null && name != null) {
       await connectWith(host!, name!);
@@ -193,6 +194,23 @@ class AppController extends ChangeNotifier {
     final before = localAddress;
     await _refreshLocalAddress();
     if (before != localAddress) notifyListeners();
+  }
+
+  Timer? _addressTimer;
+
+  /// While the host is on, re-read the address every few seconds so that a
+  /// network change (Wi-Fi joined, hotspot switched on) shows up at once, on
+  /// any screen, not only on the rooms screen.
+  void _watchHostAddress() {
+    _addressTimer?.cancel();
+    _addressTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (hostPort != null) unawaited(refreshHostAddress());
+    });
+  }
+
+  void _stopWatchingHostAddress() {
+    _addressTimer?.cancel();
+    _addressTimer = null;
   }
 
   /// Adds the ws:// scheme when the user typed only host:port.
@@ -317,6 +335,7 @@ class AppController extends ChangeNotifier {
       hostPort = await localHost.ensureRunning();
       hostEnabled = true;
       await _refreshLocalAddress();
+      _watchHostAddress();
       if (localAddress == null) hostError = S.t('hostNoWifi');
     } on LocalHostException catch (e) {
       hostEnabled = false;
@@ -344,6 +363,7 @@ class AppController extends ChangeNotifier {
       hostPort = null;
       hostEnabled = false;
       localAddress = null;
+      _stopWatchingHostAddress();
     } on LocalHostException catch (e) {
       hostError = e.message;
       hostPort = await localHost.findRunningPort();
@@ -396,6 +416,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     ws.status.removeListener(_onWsStatus);
+    _stopWatchingHostAddress();
     ws.disconnect();
     super.dispose();
   }

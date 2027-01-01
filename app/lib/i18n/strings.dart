@@ -100,8 +100,8 @@ class S {
       'en': 'The host did not stop; the port is still open. Try again.',
     },
     'hostNoWifi': {
-      'fa': 'آدرس Wi-Fi پیدا نشد. به یک شبکه Wi-Fi وصل شوید.',
-      'en': 'No Wi-Fi address found. Connect to a Wi-Fi network.',
+      'fa': 'آدرس شبکه پیدا نشد. به Wi-Fi وصل شوید یا هات‌اسپات را روشن کنید.',
+      'en': 'No network address found. Join a Wi-Fi network or turn on the hotspot.',
     },
     'hostAlreadyRunning': {
       'fa': 'یک میزبان دیگر از این برنامه در حال اجراست.',
