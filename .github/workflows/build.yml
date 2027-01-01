@@ -119,9 +119,14 @@ jobs:
           [ -n "$KS_ALIAS" ] || missing+=(ANDROID_KEY_ALIAS)
           [ -n "$KEY_PASS" ] || missing+=(ANDROID_KEY_PASSWORD)
           if [ ${#missing[@]} -gt 0 ]; then
-            echo "::error title=Release signing secrets missing::Add these repository secrets: ${missing[*]} (see README, section Android signing)."
-            exit 1
+            # Temporary fallback (chosen by the maintainer): debug key, so the
+            # build runs. Updates over older APKs need a reinstall until the
+            # release secrets are added (see README, Android signing).
+            echo "::warning title=Release signing secrets missing::Falling back to the debug key. Add ${missing[*]} to get a stable release key."
+            echo "ANDROID_SIGNING_MODE=debug" >> "$GITHUB_ENV"
+            exit 0
           fi
+          echo "ANDROID_SIGNING_MODE=release" >> "$GITHUB_ENV"
           ks="$RUNNER_TEMP/release-keystore.p12"
           printf '%s' "$KS_B64" | base64 -d > "$ks"
           # GitHub masks secret values in logs; these are read by the Gradle script.
@@ -135,7 +140,7 @@ jobs:
 
       - name: Generate Android platform files
         env:
-          RELEASE_SIGNING_REQUIRED: '1'
+          RELEASE_SIGNING_REQUIRED: ${{ env.ANDROID_SIGNING_MODE == 'release' && '1' || '0' }}
         run: bash scripts/generate_platforms.sh android
 
       - name: Install dependencies
@@ -210,7 +215,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           # Must be the release key from the secrets, not the debug key.
           if "$apksigner" verify --print-certs "$apk" | grep -q "CN=Android Debug"; then
-            echo "::error::APK is signed with the debug key, not the release key"; exit 1
+            if [ "${ANDROID_SIGNING_MODE:-}" = "release" ]; then
+              echo "::error::APK is signed with the debug key, not the release key"; exit 1
+            fi
+            echo "::warning::APK is debug-signed (release secrets not configured)"
           fi
 
       - name: Upload APK
