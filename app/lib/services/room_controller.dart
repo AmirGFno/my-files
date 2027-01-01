@@ -945,7 +945,7 @@ class RoomController extends ChangeNotifier {
 
       item.transferProgress = null;
       if (saveFilesLocally()) {
-        store.writeFileBlob(roomId, out.id, _joinParts(sealed)).catchError((_) {});
+        store.writeFileBlob(roomId, out.id, _joinParts(sealed)).catchError((_) => _storeFailed());
       }
       // The host echoes the message back; until then it counts as sending.
       _sendTimers[item.id] = Timer(kSendTimeout, () {
@@ -1093,7 +1093,7 @@ class RoomController extends ChangeNotifier {
       );
       item.transferProgress = null;
       if (incoming != null && saveFilesLocally()) {
-        store.writeFileBlob(roomId, id, _joinParts(parts)).catchError((_) {});
+        await store.writeFileBlob(roomId, id, _joinParts(parts)).catchError((_) => _storeFailed());
       }
       _changed();
     } catch (_) {
@@ -1365,7 +1365,7 @@ class RoomController extends ChangeNotifier {
       final parts = _splitBlob(bytes, size, kFileChunkSize);
       if (parts == null) return;
       if (saveFilesLocally()) {
-        await store.writeFileBlob(roomId, transferId, bytes);
+        await store.writeFileBlob(roomId, transferId, bytes).catchError((_) => _storeFailed());
       } else {
         final incoming = _Incoming(size: size, chunkSize: kFileChunkSize, chunks: parts.length);
         incoming.parts.addAll(parts);
@@ -1596,6 +1596,12 @@ class RoomController extends ChangeNotifier {
 
   void _emit(RoomEvent event) {
     if (!_disposed && !_events.isClosed) _events.add(event);
+  }
+
+  /// A file's data could not be written to this device's storage. Tell the user:
+  /// the file still works in this session, but will not be there after a restart.
+  void _storeFailed() {
+    _emit(RoomEvent(S.t('fileNotStored')));
   }
 
   String _newId() {
