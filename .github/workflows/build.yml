@@ -49,14 +49,23 @@ jobs:
 
       - name: Analyze
         working-directory: app
+        shell: bash
         run: |
-          set +e
-          flutter analyze --no-fatal-infos > analyze.log 2>&1
-          code=$?
-          # Full analyzer output in the job summary, so failures can be read.
+          set -o pipefail
+          # Full analyzer output goes to analyze.log (kept as an artifact) and to the log.
+          flutter analyze --no-fatal-infos 2>&1 | tee analyze.log
+          code=${PIPESTATUS[0]}
+          # Same output in the job summary, so it can be read on the run page.
           { echo '## flutter analyze'; echo '```'; cat analyze.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          cat analyze.log
-          exit $code
+          exit "$code"
+
+      - name: Upload analyzer log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dart-analyze-log
+          path: app/analyze.log
+          if-no-files-found: warn
 
       - name: Run chat server tests (WebSocket protocol)
         run: flutter test test/chat_server_test.dart
@@ -81,7 +90,39 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Decode release keystore
+        shell: bash
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # Fail here, not at signing time, so the reason is clear.
+          missing=()
+          [ -n "$KS_B64" ] || missing+=(ANDROID_KEYSTORE_BASE64)
+          [ -n "$KS_PASS" ] || missing+=(ANDROID_KEYSTORE_PASSWORD)
+          [ -n "$KS_ALIAS" ] || missing+=(ANDROID_KEY_ALIAS)
+          [ -n "$KEY_PASS" ] || missing+=(ANDROID_KEY_PASSWORD)
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error title=Release signing secrets missing::Add these repository secrets: ${missing[*]} (see README, section Android signing)."
+            exit 1
+          fi
+          ks="$RUNNER_TEMP/release-keystore.p12"
+          printf '%s' "$KS_B64" | base64 -d > "$ks"
+          # GitHub masks secret values in logs; these are read by the Gradle script.
+          {
+            echo "ANDROID_KEYSTORE_PATH=$ks"
+            echo "ANDROID_KEYSTORE_PASSWORD=$KS_PASS"
+            echo "ANDROID_KEY_ALIAS=$KS_ALIAS"
+            echo "ANDROID_KEY_PASSWORD=$KEY_PASS"
+          } >> "$GITHUB_ENV"
+          echo "Release keystore written."
+
       - name: Generate Android platform files
+        env:
+          RELEASE_SIGNING_REQUIRED: '1'
         run: bash scripts/generate_platforms.sh android
 
       - name: Install dependencies
@@ -117,7 +158,9 @@ jobs:
         shell: bash
         run: |
           set +e
-          flutter build apk --release > build.log 2>&1
+          # versionCode = run number: it grows on every run, so each APK
+          # can be installed over the previous one (same applicationId, same key).
+          flutter build apk --release --build-number=${{ github.run_number }} > build.log 2>&1
           code=$?
           cat build.log
 
@@ -135,6 +178,27 @@ jobs:
               print(f'::error title=Android build failed::{msg}')
           PY
           exit $code
+
+      - name: Verify APK signature and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          aapt2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
+          {
+            echo '## Android APK'
+            echo '```'
+            "$aapt2" dump badging "$apk" | grep -E "^package:" || true
+            echo '```'
+            echo '```'
+            "$apksigner" verify --print-certs "$apk" | grep -E "Signer #1|Verified" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Must be the release key from the secrets, not the debug key.
+          if "$apksigner" verify --print-certs "$apk" | grep -q "CN=Android Debug"; then
+            echo "::error::APK is signed with the debug key, not the release key"; exit 1
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

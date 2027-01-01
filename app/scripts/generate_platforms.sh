@@ -242,4 +242,60 @@ print("AndroidManifest.xml patched.")
 PY
 fi
 
+if [ -d android ] && [ -f android/app/build.gradle.kts ]; then
+  # Release signing. CI exports ANDROID_KEYSTORE_PATH and the passwords from
+  # GitHub Secrets; the key itself is never in the repository. Local builds
+  # without these variables keep the debug key.
+  echo "[generate_platforms] Applying release signing to android/app/build.gradle.kts ..."
+  RELEASE_SIGNING_REQUIRED="${RELEASE_SIGNING_REQUIRED:-0}" python3 - <<'PY'
+import os, pathlib, re, sys
+
+gradle = pathlib.Path("android/app/build.gradle.kts")
+text = gradle.read_text(encoding="utf-8")
+required = os.environ.get("RELEASE_SIGNING_REQUIRED") == "1"
+
+if "localchatReleaseSigning" in text:
+    print("Release signing already applied.")
+    sys.exit(0)
+
+signing = """    // localchatReleaseSigning: the release key comes from environment variables
+    // (CI sets them from GitHub Secrets). Without them, only local debug-key
+    // builds are possible, and the release type falls back to the debug key.
+    signingConfigs {
+        val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+        if (keystorePath != null) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                storeType = System.getenv("ANDROID_KEYSTORE_TYPE") ?: "pkcs12"
+            }
+        }
+    }
+
+"""
+
+debug_line = re.compile(r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)')
+build_types = re.compile(r'^(\s*)buildTypes\s*\{', re.MULTILINE)
+
+if not debug_line.search(text) or len(build_types.findall(text)) != 1:
+    msg = "Could not find the debug signingConfig line or the buildTypes block in the Flutter template."
+    if required:
+        print(f"::error title=Release signing not applied::{msg}")
+        sys.exit(1)
+    print("WARNING: " + msg)
+    sys.exit(0)
+
+text = build_types.sub(lambda m: signing + m.group(0), text, count=1)
+text = debug_line.sub(
+    'signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")',
+    text,
+    count=1,
+)
+gradle.write_text(text, encoding="utf-8")
+print("Release signing applied.")
+PY
+fi
+
 echo "[generate_platforms] Done."
