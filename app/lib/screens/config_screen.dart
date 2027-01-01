@@ -310,7 +310,7 @@ class _HostSection extends StatelessWidget {
           ),
         if (running && app.localAddress != null) ...[
           const SizedBox(height: 10),
-          LocalAddressCard(address: app.localAddress!),
+          LocalAddressCard(address: app.localAddress!, webAddress: app.localWebAddress),
         ],
       ],
     );
