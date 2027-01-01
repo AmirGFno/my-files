@@ -14,6 +14,9 @@ const List<String> kMonoBackgrounds = ['grid', 'dots', 'plain'];
 /// Normal dark: calm patterns in the slate and sky-blue palette.
 const List<String> kNormalDarkBackgrounds = ['dots', 'grid', 'gradient', 'shapes', 'plain'];
 
+/// Light neon: thin cyan and violet line patterns on cream.
+const List<String> kNeonLightBackgrounds = ['circuit', 'grid', 'dots', 'plain'];
+
 /// Background choices for a theme.
 List<String> backgroundsFor(String theme) {
   switch (theme) {
@@ -25,6 +28,8 @@ List<String> backgroundsFor(String theme) {
       return kMonoBackgrounds;
     case 'normaldark':
       return kNormalDarkBackgrounds;
+    case 'neonlight':
+      return kNeonLightBackgrounds;
     default:
       return kCleanBackgrounds;
   }

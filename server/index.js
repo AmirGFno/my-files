@@ -16,6 +16,9 @@ const PROTOCOL_VERSION = 3;
 // 'placeholder': a "message deleted" line stays; 'hide': the message is not shown.
 const DELETED_MESSAGE_MODES = ['placeholder', 'hide'];
 const DEFAULT_DELETED_MESSAGE_MODE = 'placeholder';
+// Room logos the owner can pick from. The app draws the matching icon.
+const ROOM_ICONS = ['chat', 'star', 'bolt', 'heart', 'leaf', 'moon', 'sun', 'rocket', 'shield', 'fire', 'music', 'book'];
+const DEFAULT_ROOM_ICON = 'chat';
 const MAX_MESSAGES_PER_ROOM = 100;
 const MAX_NAME_LENGTH = 32;
 const MAX_ROOM_NAME_LENGTH = 50;
@@ -217,6 +220,7 @@ function createChatServer({
       memberCount: room.members.size,
       ownerId: room.ownerId,
       deletedMessageMode: room.deletedMessageMode,
+      roomIcon: room.roomIcon,
     };
   }
 
@@ -352,6 +356,7 @@ function createChatServer({
             ownerToken: randomBytes(24).toString('base64url'),
             ownerId: clientId,
             deletedMessageMode: DEFAULT_DELETED_MESSAGE_MODE,
+            roomIcon: DEFAULT_ROOM_ICON,
             members: new Map(),
             messages: [],
             deletedMessageIds: new Set(),
@@ -426,20 +431,29 @@ function createChatServer({
         }
 
         case 'set_room_settings': {
-          // Owner only. Applies to every member of the room, and is announced to them.
+          // Owner only. Changes the room's logo and/or how deleted messages show.
+          // Applies to every member, and is announced to them with both values.
           const room = rooms.get(data.roomId);
           if (!room) return sendError(ws, 'Room not found');
           if (!isOwnerToken(room, data.ownerToken)) {
             return sendError(ws, 'Only the room owner can do this');
           }
-          if (!DELETED_MESSAGE_MODES.includes(data.deletedMessageMode)) {
+          const hasMode = data.deletedMessageMode !== undefined;
+          const hasIcon = data.roomIcon !== undefined;
+          if (!hasMode && !hasIcon) return sendError(ws, 'Nothing to change');
+          if (hasMode && !DELETED_MESSAGE_MODES.includes(data.deletedMessageMode)) {
             return sendError(ws, 'Invalid deleted message mode');
           }
-          room.deletedMessageMode = data.deletedMessageMode;
+          if (hasIcon && !ROOM_ICONS.includes(data.roomIcon)) {
+            return sendError(ws, 'Invalid room icon');
+          }
+          if (hasMode) room.deletedMessageMode = data.deletedMessageMode;
+          if (hasIcon) room.roomIcon = data.roomIcon;
           return broadcastToRoom(room, {
             type: 'room_settings_updated',
             roomId: room.id,
             deletedMessageMode: room.deletedMessageMode,
+            roomIcon: room.roomIcon,
           });
         }
 
@@ -770,6 +784,7 @@ function createChatServer({
       history: room.messages,
       deletedMessageIds: [...room.deletedMessageIds],
       deletedMessageMode: room.deletedMessageMode,
+      roomIcon: room.roomIcon,
     };
   }
 

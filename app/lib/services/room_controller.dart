@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import '../i18n/strings.dart';
 import '../models/chat_item.dart';
+import '../models/room_icons.dart';
 import 'crypto_service.dart';
 import 'file_crypto.dart';
 import 'local_store.dart';
@@ -169,6 +170,9 @@ class RoomController extends ChangeNotifier {
   /// Only the owner changes it; it applies to everyone in the room.
   String deletedMessageMode = 'placeholder';
 
+  /// Room logo id (see room_icons.dart). Only the owner changes it.
+  String roomIcon = kDefaultRoomIcon;
+
   JoinState joinState = JoinState.joining;
   KeyState keyState = KeyState.exchanging;
   String? joinError;
@@ -314,6 +318,7 @@ class RoomController extends ChangeNotifier {
         _changed();
       case 'room_settings_updated':
         deletedMessageMode = normalizeDeletedMode(msg['deletedMessageMode']);
+        if (msg['roomIcon'] != null) roomIcon = normalizeRoomIcon(msg['roomIcon']);
         _changed();
       case 'member_kicked':
         _onKicked(msg);
@@ -369,6 +374,7 @@ class RoomController extends ChangeNotifier {
       store.rememberRoom(roomId, name).catchError((_) {});
       isOwner = msg['isOwner'] == true;
       deletedMessageMode = normalizeDeletedMode(msg['deletedMessageMode']);
+      roomIcon = normalizeRoomIcon(msg['roomIcon']);
 
       joinState = JoinState.joined;
       joinError = null;
@@ -1423,6 +1429,16 @@ class RoomController extends ChangeNotifier {
 
   /// Anything other than 'hide' is the default, 'placeholder'.
   static String normalizeDeletedMode(Object? value) => value == 'hide' ? 'hide' : 'placeholder';
+
+  /// Owner only: sets the room logo. The host checks the owner token and the id.
+  bool setRoomIcon(String icon) {
+    if (!kRoomIconIds.contains(icon)) return false;
+    return _ownerSend({'type': 'set_room_settings', 'roomIcon': icon});
+  }
+
+  /// Unknown or missing logo ids fall back to the default logo.
+  static String normalizeRoomIcon(Object? value) =>
+      value is String && kRoomIconIds.contains(value) ? value : kDefaultRoomIcon;
 
   bool kickMember(String clientId) => _ownerSend({'type': 'kick_member', 'targetClientId': clientId});
 

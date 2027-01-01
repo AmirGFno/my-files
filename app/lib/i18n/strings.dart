@@ -39,6 +39,7 @@ class S {
     'themeClean': {'fa': 'تمیز', 'en': 'Clean'},
     'themeBluePink': {'fa': 'آبی و صورتی', 'en': 'Blue & Pink'},
     'themeMono': {'fa': 'سیاه و سفید', 'en': 'Black & white'},
+    'themeNeonLight': {'fa': 'نئون روشن', 'en': 'Neon Light'},
     'themeNormalDark': {'fa': 'تیره', 'en': 'Dark'},
     'confirmSendFileTitle': {'fa': 'ارسال فایل', 'en': 'Send file'},
     'confirmSendFileBody': {
@@ -86,6 +87,17 @@ class S {
     'hostStopped': {
       'fa': 'خاموش',
       'en': 'Off',
+    },
+    'hostWorking': {'fa': 'در حال تغییر وضعیت...', 'en': 'Working...'},
+    'hostStartBtn': {'fa': 'شروع میزبانی', 'en': 'Start hosting'},
+    'hostStopBtn': {'fa': 'توقف میزبانی', 'en': 'Stop hosting'},
+    'hostStartFailed': {
+      'fa': 'میزبان شروع نشد. دوباره تلاش کنید.',
+      'en': 'The host could not start. Try again.',
+    },
+    'hostStopFailed': {
+      'fa': 'میزبان متوقف نشد؛ پورت هنوز باز است. دوباره تلاش کنید.',
+      'en': 'The host did not stop; the port is still open. Try again.',
     },
     'hostNoWifi': {
       'fa': 'آدرس Wi-Fi پیدا نشد. به یک شبکه Wi-Fi وصل شوید.',
@@ -281,7 +293,16 @@ class S {
     'deleteAndLeave': {'fa': 'خروج و حذف روم', 'en': 'Leave and delete room'},
     'leaveKeep': {'fa': 'خروج بدون حذف', 'en': 'Leave without deleting'},
     'membersTitle': {'fa': 'اعضای روم', 'en': 'Room members'},
+    'copyRoomLink': {'fa': 'کپی لینک روم', 'en': 'Copy room link'},
+    'leaveRoomMenu': {'fa': 'خروج از روم', 'en': 'Leave room'},
+    'roomLinkCopied': {'fa': 'لینک روم کپی شد.', 'en': 'Room link copied.'},
+    'roomLogo': {'fa': 'لوگوی روم', 'en': 'Room logo'},
+    'roomIdLabel': {'fa': 'شناسه روم', 'en': 'Room ID'},
+    'membersCountLabel': {'fa': 'تعداد اعضا', 'en': 'Members'},
+    'securityLabel': {'fa': 'وضعیت امنیت و کلید', 'en': 'Security and key status'},
     'renameRoom': {'fa': 'تغییر نام', 'en': 'Rename'},
+    'memberOnline': {'fa': 'آنلاین', 'en': 'Online'},
+    'leaveRoomList': {'fa': 'خروج از این دستگاه', 'en': 'Leave on this device'},
     'deleteRoom': {'fa': 'حذف روم', 'en': 'Delete room'},
     'deleteRoomConfirm': {
       'fa': 'روم برای همه حذف شود؟ پیام‌ها و اعضا از بین می‌روند.',

@@ -869,7 +869,10 @@ test('deleted message mode: starts as placeholder, only the owner can change it,
   // The owner's change reaches every member of the room.
   send(owner.ws, { type: 'set_room_settings', roomId, ownerToken, deletedMessageMode: 'hide' });
   const toGuest = await next(guest.ws, 'room_settings_updated');
-  assert.deepEqual(toGuest, { type: 'room_settings_updated', roomId, deletedMessageMode: 'hide' });
+  assert.equal(toGuest.type, 'room_settings_updated');
+  assert.equal(toGuest.roomId, roomId);
+  assert.equal(toGuest.deletedMessageMode, 'hide');
+  assert.equal(toGuest.roomIcon, 'chat');
   await next(owner.ws, 'room_settings_updated');
 
   // New joiners and the room list see the new value.
@@ -895,4 +898,42 @@ test('deleted message mode is kept per room: another room is not changed', async
   send(other.ws, { type: 'join_room', roomId: second.roomId, publicKey: other.publicKey });
   assert.equal((await next(other.ws, 'room_joined')).deletedMessageMode, 'placeholder');
   [owner, other].forEach((x) => x.ws.close());
+});
+
+test('room logo: new rooms start with chat, only the owner changes it, and members are told', async () => {
+  const owner = await joinAs('IconOwner');
+  const { roomId, ownerToken } = await createOwnedRoom(owner);
+  const guest = await joinAs('IconGuest');
+  send(guest.ws, { type: 'join_room', roomId, publicKey: guest.publicKey });
+  assert.equal((await next(guest.ws, 'room_joined')).roomIcon, 'chat');
+  await next(owner.ws, 'member_joined');
+
+  send(guest.ws, { type: 'set_room_settings', roomId, roomIcon: 'star' });
+  assert.match((await next(guest.ws, 'error')).message, /Only the room owner/);
+
+  send(owner.ws, { type: 'set_room_settings', roomId, ownerToken, roomIcon: 'dragon' });
+  assert.match((await next(owner.ws, 'error')).message, /Invalid room icon/);
+
+  send(owner.ws, { type: 'set_room_settings', roomId, ownerToken });
+  assert.match((await next(owner.ws, 'error')).message, /Nothing to change/);
+
+  send(owner.ws, { type: 'set_room_settings', roomId, ownerToken, roomIcon: 'rocket' });
+  const toGuest = await next(guest.ws, 'room_settings_updated');
+  assert.equal(toGuest.roomIcon, 'rocket');
+  assert.equal(toGuest.deletedMessageMode, 'placeholder');
+  await next(owner.ws, 'room_settings_updated');
+
+  const late = await joinAs('IconLate');
+  send(late.ws, { type: 'join_room', roomId, publicKey: late.publicKey });
+  assert.equal((await next(late.ws, 'room_joined')).roomIcon, 'rocket');
+  send(late.ws, { type: 'list_rooms' });
+  const list = await next(late.ws, 'rooms');
+  assert.equal(list.rooms.find((r) => r.id === roomId).roomIcon, 'rocket');
+
+  // A combined change keeps the logo and changes the mode together.
+  send(owner.ws, { type: 'set_room_settings', roomId, ownerToken, roomIcon: 'moon', deletedMessageMode: 'hide' });
+  const both = await next(late.ws, 'room_settings_updated');
+  assert.equal(both.roomIcon, 'moon');
+  assert.equal(both.deletedMessageMode, 'hide');
+  [owner, guest, late].forEach((x) => x.ws.close());
 });

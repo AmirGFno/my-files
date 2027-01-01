@@ -8,9 +8,11 @@ import 'package:flutter/services.dart';
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
+import '../models/room_icons.dart';
 import '../models/chat_item.dart';
 import '../services/room_controller.dart';
 import '../theme/palette.dart';
+import 'chat_room_menus.dart';
 import '../widgets/chat_backgrounds.dart';
 import '../widgets/linked_text.dart';
 import '../widgets/status_dot.dart';
@@ -227,6 +229,86 @@ class _ChatScreenState extends State<ChatScreen> {
     _pop();
   }
 
+  /// Full room menu, opened by tapping the header. Role-based items.
+  Future<void> _showRoomSheet() async {
+    final p = AppScope.read(context).palette;
+    final action = await showModalBottomSheet<RoomMenuAction>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final item in roomSheetItems(canManage: _room.canManage))
+              ListTile(
+                leading: Icon(item.icon, color: item.danger ? p.danger : p.textMuted),
+                title: Text(
+                  S.t(item.label),
+                  style: TextStyle(color: item.danger ? p.danger : null),
+                ),
+                onTap: () => Navigator.pop(ctx, item.action),
+              ),
+            ListTile(
+              leading: Icon(Icons.phonelink_erase_outlined, color: p.textMuted),
+              title: Text(S.t('deleteFromDevice')),
+              onTap: () => Navigator.pop(ctx, RoomMenuAction.deleteFromDevice),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case RoomMenuAction.members:
+        _showMembers();
+      case RoomMenuAction.rename:
+        _renameRoom();
+      case RoomMenuAction.logo:
+        _pickLogo();
+      case RoomMenuAction.deletedMode:
+        _pickDeletedMode();
+      case RoomMenuAction.deleteRoom:
+        _confirmDelete();
+      case RoomMenuAction.roomInfo:
+        _showRoomInfo();
+      case RoomMenuAction.requestHistory:
+        if (!_room.requestHistory()) _snack(S.t('historyUnavailable'));
+      case RoomMenuAction.clearHistory:
+        _confirmClearHistory();
+      case RoomMenuAction.deleteFromDevice:
+        _confirmDeleteLocal();
+      default:
+        break;
+    }
+  }
+
+  /// Owner only: choose the room logo. The host checks the owner token.
+  Future<void> _pickLogo() async {
+    if (!_room.canManage) return;
+    final picked = await pickRoomIcon(
+      context,
+      current: _room.roomIcon,
+      palette: AppScope.read(context).palette,
+    );
+    if (picked == null || picked == _room.roomIcon) return;
+    if (!_room.setRoomIcon(picked)) _snack(S.t('notConnected'));
+  }
+
+  void _showRoomInfo() {
+    final p = AppScope.read(context).palette;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.t('menuRoomInfo')),
+        content: ListenableBuilder(
+          listenable: _room,
+          builder: (ctx2, child) => roomInfoBody(room: _room, palette: p, keyText: _keyText()),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.t('close')))],
+      ),
+    );
+  }
+
   void _showMembers() {
     showDialog<void>(
       context: context,
@@ -250,7 +332,10 @@ class _ChatScreenState extends State<ChatScreen> {
                         color: m.isOwner ? p.accent : p.textMuted,
                       ),
                       title: Text(m.name.isEmpty ? '…' : m.name),
-                      subtitle: m.isOwner ? Text(S.t('ownerBadge'), style: TextStyle(color: p.accent)) : null,
+                      subtitle: Text(
+                        m.isOwner ? S.t('ownerBadge') : S.t('memberOnline'),
+                        style: TextStyle(color: m.isOwner ? p.accent : p.textMuted, fontSize: 12),
+                      ),
                       trailing: _room.canManage && !m.isOwner && m.clientId != _room.selfId
                           ? IconButton(
                               tooltip: S.t('kickMember'),
@@ -802,8 +887,13 @@ class _ChatScreenState extends State<ChatScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            InkWell(
+              onTap: _showRoomSheet,
+              borderRadius: BorderRadius.circular(8),
+              child: Row(
               children: [
+                Icon(roomIconFor(_room.roomIcon), size: 18, color: p.accent),
+                const SizedBox(width: 8),
                 Flexible(
                   child: Text(
                     _room.name.isEmpty ? widget.roomName : _room.name,
@@ -818,6 +908,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ],
               ],
+              ),
             ),
             Row(
               children: [
@@ -832,7 +923,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 Icon(Icons.lock_outline, size: 12, color: _keyColor(p)),
                 const SizedBox(width: 8),
                 InkWell(
-                  onTap: _showMembers,
+                  onTap: _showRoomSheet,
                   borderRadius: BorderRadius.circular(8),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -853,42 +944,25 @@ class _ChatScreenState extends State<ChatScreen> {
         actions: [
           if (_room.keyState == KeyState.failed && _room.joined)
             TextButton(onPressed: _room.retryKeyExchange, child: Text(S.t('retry'))),
-          PopupMenuButton<String>(
+          PopupMenuButton<RoomMenuAction>(
             tooltip: S.t('menuMore'),
             icon: Icon(Icons.more_vert, color: p.text),
             onSelected: (action) {
               switch (action) {
-                case 'info':
-                  _showMembers();
-                case 'history':
-                  if (!_room.requestHistory()) _snack(S.t('historyUnavailable'));
-                case 'clearHistory':
-                  _confirmClearHistory();
-                case 'rename':
-                  _renameRoom();
-                case 'deletedMode':
-                  _pickDeletedMode();
-                case 'delete':
-                  _confirmDelete();
-                case 'deleteLocal':
-                  _confirmDeleteLocal();
+                case RoomMenuAction.copyLink:
+                  copyRoomLink(
+                    context,
+                    host: AppScope.read(context).host ?? '',
+                    roomId: _room.roomId,
+                    name: _room.name.isEmpty ? widget.roomName : _room.name,
+                  );
+                case RoomMenuAction.leave:
+                  _onBackPressed();
+                default:
+                  break;
               }
             },
-            itemBuilder: (_) => [
-              PopupMenuItem(value: 'info', child: Text(S.t('menuRoomInfo'))),
-              PopupMenuItem(value: 'history', child: Text(S.t('requestHistory'))),
-              PopupMenuItem(value: 'clearHistory', child: Text(S.t('clearLocalHistory'))),
-              if (_room.canManage) PopupMenuItem(value: 'rename', child: Text(S.t('renameRoom'))),
-              if (_room.canManage) PopupMenuItem(value: 'deletedMode', child: Text(S.t('deletedModeMenu'))),
-              // Members see the room's setting but cannot change it.
-              if (!_room.canManage)
-                PopupMenuItem(
-                  enabled: false,
-                  child: Text('${S.t('deletedModeMenu')}: ${_deletedModeLabel(_room.deletedMessageMode)}'),
-                ),
-              if (_room.canManage) PopupMenuItem(value: 'delete', child: Text(S.t('deleteRoom'))),
-              PopupMenuItem(value: 'deleteLocal', child: Text(S.t('deleteFromDevice'))),
-            ],
+            itemBuilder: (_) => quickRoomMenuItems(p),
           ),
           Padding(
             padding: const EdgeInsets.only(right: 16, left: 8),
