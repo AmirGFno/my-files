@@ -1,0 +1,100 @@
+name: Transfer to local-chat
+
+# One-way mirror of the chat project into AmirGFno/local-chat.
+# Manual only. Copies just the project folders and pushes them to main as a
+# fresh history. Nothing else (books, images, artifacts, builds) is copied.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: transfer-to-local-chat
+  cancel-in-progress: false
+
+jobs:
+  transfer:
+    name: Push project to local-chat
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TARGET_REPO: AmirGFno/local-chat
+      TARGET_BRANCH: main
+      STAGE: ${{ runner.temp }}/local-chat-out
+      LOCAL_CHAT_PAT: ${{ secrets.LOCAL_CHAT_PAT }}
+    steps:
+      - name: Check token
+        run: |
+          set -euo pipefail
+          if [ -z "${LOCAL_CHAT_PAT:-}" ]; then
+            echo "::error title=Missing secret::LOCAL_CHAT_PAT is empty. Add a token with write access to AmirGFno/local-chat under Settings > Secrets and variables > Actions, then run this workflow again."
+            exit 1
+          fi
+          # Keep the token out of the logs, including git error messages.
+          echo "::add-mask::${LOCAL_CHAT_PAT}"
+
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Stage the project files
+        run: |
+          set -euo pipefail
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          # Only these paths are copied. Anything else stays behind.
+          for p in server app .github README.md .gitignore; do
+            if [ -e "$p" ]; then
+              cp -a "$p" "$STAGE/"
+            else
+              echo "::warning::$p not found in the source, skipped"
+            fi
+          done
+          # Build output and local data: rebuilt in CI, never mirrored.
+          for p in server/node_modules server/data app/build app/.dart_tool app/android app/windows; do
+            rm -rf "${STAGE:?}/$p"
+          done
+          # Hard stop on anything large: a mirror must not carry binaries.
+          big=$(find "$STAGE" -type f -size +20M -print)
+          if [ -n "$big" ]; then
+            echo "::error::Large files would be mirrored:"
+            echo "$big"
+            exit 1
+          fi
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          cd "$STAGE"
+          git init -q
+          git branch -M "$TARGET_BRANCH"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git add -A
+          git commit -q -m "Mirror from my-files@${GITHUB_SHA:0:7}"
+          git remote add origin "https://x-access-token:${LOCAL_CHAT_PAT}@github.com/${TARGET_REPO}.git"
+          # One-way mirror: the target main is replaced by this history.
+          git push --force origin "$TARGET_BRANCH"
+
+      - name: Summary
+        if: success()
+        run: |
+          set -euo pipefail
+          {
+            echo "## Transferred to ${TARGET_REPO}"
+            echo ""
+            echo "Source commit: \`${GITHUB_SHA:0:7}\`"
+            echo ""
+            echo "### Top level"
+            echo '```'
+            ls -1 "$STAGE"
+            echo '```'
+            echo ""
+            echo "### Files pushed: $(cd "$STAGE" && git ls-files | wc -l)"
+            echo '```'
+            (cd "$STAGE" && git ls-files | sed -n '1,300p')
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
