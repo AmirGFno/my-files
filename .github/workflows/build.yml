@@ -48,7 +48,15 @@ jobs:
         run: flutter pub get
 
       - name: Analyze
-        run: flutter analyze --no-fatal-infos
+        working-directory: app
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos > analyze.log 2>&1
+          code=$?
+          # Full analyzer output in the job summary, so failures can be read.
+          { echo '## flutter analyze'; echo '```'; cat analyze.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cat analyze.log
+          exit $code
 
       - name: Run chat server tests (WebSocket protocol)
         run: flutter test test/chat_server_test.dart
