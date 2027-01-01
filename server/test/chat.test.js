@@ -603,6 +603,29 @@ test('history frames are routed only to the named member and reject oversized ch
   [a, b, c].forEach((x) => x.ws.close());
 });
 
+test('history file blobs are relayed to the named member only and size-checked', async () => {
+  const a = await joinAs('Sender');
+  const roomId = await createRoom(a);
+  send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
+  await next(a.ws, 'room_joined');
+  const b = await joinAs('Target');
+  send(b.ws, { type: 'join_room', roomId, publicKey: b.publicKey });
+  await next(b.ws, 'room_joined');
+
+  const record = { id: 'f1', ciphertext: b64(48), iv: b64(12), mac: b64(16), transferId: 'a'.repeat(32), blob: 'QUJDRA==' };
+  send(a.ws, { type: 'history_chunk', roomId, toId: b.clientId, seq: 0, records: [record] });
+  const got = await next(b.ws, 'history_chunk');
+  assert.equal(got.records[0].blob, 'QUJDRA==', 'blob arrives unchanged');
+
+  send(a.ws, { type: 'history_chunk', roomId, toId: b.clientId, seq: 1, records: [{ ...record, blob: 'A'.repeat(19000001) }] });
+  assert.match((await next(a.ws, 'error')).message, /too large/);
+
+  send(a.ws, { type: 'history_chunk', roomId, toId: b.clientId, seq: 2, records: [{ ...record, blob: 42 }] });
+  assert.match((await next(a.ws, 'error')).message, /malformed/);
+
+  [a, b].forEach((x) => x.ws.close());
+});
+
 test('a deleted room is announced on connect and list_rooms, and cannot be restored', async () => {
   const owner = await joinAs('Gone');
   const { roomId, ownerToken } = await createOwnedRoom(owner);

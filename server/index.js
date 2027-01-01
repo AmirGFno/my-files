@@ -35,6 +35,8 @@ const ROOM_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 // A device's permanent user code: "U-" plus 6 to 16 letters or digits.
 const USER_CODE_PATTERN = /^U-[A-Za-z0-9]{6,16}$/;
 const MAX_HISTORY_CHUNK_CHARS = MAX_CIPHERTEXT_LENGTH + 1024 * 1024;
+// A file record in history may carry its saved blob (base64 of sealed chunks).
+const MAX_FILE_BLOB_CHARS = 19000000;
 const MAX_WRAPPED_KEY_LENGTH = 256; // base64 characters
 
 // Chunked file transfer. A file is cut into chunks, each encrypted separately
@@ -757,6 +759,11 @@ function createChatServer({
                 return sendError(ws, 'History record too large');
               }
               total += record.ciphertext.length;
+              if (record.blob !== undefined) {
+                if (typeof record.blob !== 'string') return sendError(ws, 'History chunk is malformed');
+                if (record.blob.length > MAX_FILE_BLOB_CHARS) return sendError(ws, 'History file too large');
+                total += record.blob.length;
+              }
             }
             if (total > MAX_HISTORY_CHUNK_CHARS) {
               return sendError(ws, 'History chunk too large');
