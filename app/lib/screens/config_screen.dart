@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
+import '../services/local_host.dart';
 import '../services/settings_store.dart';
 import '../theme/palette.dart';
 import '../widgets/app_background.dart';

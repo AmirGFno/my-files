@@ -334,17 +334,14 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
 /// Dialog that asks for a room name. It owns its controller so the controller
 /// is not disposed while the dialog is still animating out.
 class _NewRoomDialog extends StatefulWidget {
-  const _NewRoomDialog({this.title, this.initial = ''});
-
-  final String? title;
-  final String initial;
+  const _NewRoomDialog();
 
   @override
   State<_NewRoomDialog> createState() => _NewRoomDialogState();
 }
 
 class _NewRoomDialogState extends State<_NewRoomDialog> {
-  late final TextEditingController _controller = TextEditingController(text: widget.initial);
+  late final TextEditingController _controller = TextEditingController();
 
   @override
   void dispose() {
@@ -355,7 +352,7 @@ class _NewRoomDialogState extends State<_NewRoomDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(widget.title ?? S.t('createRoom')),
+      title: Text(S.t('createRoom')),
       content: TextField(
         controller: _controller,
         autofocus: true,
