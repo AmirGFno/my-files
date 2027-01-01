@@ -269,6 +269,10 @@ class S {
     'deleteFromDevice': {'fa': 'حذف از این دستگاه', 'en': 'Delete from this device'},
     'roomRestored': {'fa': 'چت بازیابی شد', 'en': 'Chat restored'},
     'restoreFailed': {'fa': 'بازیابی انجام نشد', 'en': 'Restore failed'},
+    'roomDeletedByHost': {
+      'fa': 'این چت روی سرور حذف شده و از این دستگاه پاک شد.',
+      'en': 'This chat was deleted on the host and has been removed from this device.',
+    },
     'fontLabel': {'fa': 'فونت برنامه', 'en': 'App font'},
     'fontAuto': {'fa': 'خودکار (بر اساس تم و زبان)', 'en': 'Automatic (theme and language)'},
     'fontVazirmatn': {'fa': 'وزیرمتن (فارسی)', 'en': 'Vazirmatn (Persian)'},

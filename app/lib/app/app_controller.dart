@@ -224,6 +224,8 @@ class AppController extends ChangeNotifier {
       }
       progress = null;
       await ws.connect(url, userName, crypto.publicKeyB64, userCode: userCode);
+      // Rooms deleted on the host while this device was away: drop them here.
+      await _dropDeletedRooms(ws.deletedRoomIds);
       _watchTombstones();
       host = url;
       name = userName;
@@ -247,19 +249,24 @@ class AppController extends ChangeNotifier {
   /// against the rooms this device knows, since the host's list can be long.
   void _watchTombstones() {
     _tombSub?.cancel();
-    _tombSub = ws.messages.listen((msg) async {
+    _tombSub = ws.messages.listen((msg) {
       final ids = <String>{};
       if (msg['type'] == 'room_deleted' && msg['roomId'] is String) {
         ids.add(msg['roomId'] as String);
       }
       final list = msg['deletedRoomIds'];
       if (list is List) ids.addAll(list.whereType<String>());
-      if (ids.isEmpty) return;
-      final known = await store.knownRooms();
-      for (final id in ids) {
-        if (known.containsKey(id)) store.deleteRoom(id).catchError((_) {});
-      }
+      _dropDeletedRooms(ids);
     });
+  }
+
+  /// Removes the local data of the rooms the host has deleted (only those known here).
+  Future<void> _dropDeletedRooms(Iterable<String> ids) async {
+    if (ids.isEmpty) return;
+    final known = await store.knownRooms();
+    for (final id in ids) {
+      if (known.containsKey(id)) await store.deleteRoom(id).catchError((_) {});
+    }
   }
 
   /// Applies the settings form. Returns an error message, or null on success.

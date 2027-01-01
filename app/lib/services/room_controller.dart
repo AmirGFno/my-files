@@ -111,6 +111,9 @@ class _Incoming {
   final List<Uint8List> parts = [];
 }
 
+/// Outcome of [RoomController.restore].
+enum RestoreResult { restored, joinExisting, deleted, failed }
+
 class RoomEvent {
   const RoomEvent(this.message, {this.roomClosed = false, this.historyPrompt = false});
 
@@ -1455,25 +1458,36 @@ class RoomController extends ChangeNotifier {
 
   /// Removes the room's keys and history from this device.
   /// Recreates this room on the host with the same id (its key is still saved
-  /// on this device). This device becomes the owner. Returns true on success.
-  Future<bool> restore(String name) async {
-    if (closed) return false;
-    final done = Completer<bool>();
+  /// on this device). This device becomes the owner.
+  ///
+  /// The host refuses a room it deleted (a tombstone): that is [RestoreResult.deleted],
+  /// and the caller should remove the room from this device. If the room is already
+  /// live on the host, this device simply joins it.
+  Future<RestoreResult> restore(String name) async {
+    if (closed) return RestoreResult.failed;
+    final done = Completer<RestoreResult>();
     final sub = ws.messages.listen((msg) {
       if (done.isCompleted) return;
       if (msg['type'] == 'error') {
-        done.complete(false);
+        final text = msg['message']?.toString();
+        if (text == 'Room was deleted') {
+          done.complete(RestoreResult.deleted);
+        } else if (text == 'Room already exists') {
+          done.complete(RestoreResult.joinExisting);
+        } else {
+          done.complete(RestoreResult.failed);
+        }
       } else if (msg['type'] == 'room_created') {
         final room = msg['room'];
-        if (room is Map && room['id'] == roomId) done.complete(true);
+        if (room is Map && room['id'] == roomId) done.complete(RestoreResult.restored);
       }
     });
     ws.restoringRooms.add(roomId);
     try {
-      if (!ws.send({'type': 'create_room', 'name': name, 'restoreRoomId': roomId})) return false;
-      final ok = await done.future.timeout(kJoinTimeout, onTimeout: () => false);
-      if (ok) _sendJoin();
-      return ok;
+      if (!ws.send({'type': 'create_room', 'name': name, 'restoreRoomId': roomId})) return RestoreResult.failed;
+      final result = await done.future.timeout(kJoinTimeout, onTimeout: () => RestoreResult.failed);
+      if (result == RestoreResult.restored || result == RestoreResult.joinExisting) _sendJoin();
+      return result;
     } finally {
       ws.restoringRooms.remove(roomId);
       await sub.cancel();
