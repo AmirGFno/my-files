@@ -164,6 +164,11 @@ class RoomController extends ChangeNotifier {
   String name = '';
   /// True when this room's owner connection is the one talking to the host.
   bool isOwner = false;
+
+  /// How members see deleted messages in this room: 'placeholder' or 'hide'.
+  /// Only the owner changes it; it applies to everyone in the room.
+  String deletedMessageMode = 'placeholder';
+
   JoinState joinState = JoinState.joining;
   KeyState keyState = KeyState.exchanging;
   String? joinError;
@@ -307,6 +312,9 @@ class RoomController extends ChangeNotifier {
       case 'room_renamed':
         name = msg['name']?.toString() ?? name;
         _changed();
+      case 'room_settings_updated':
+        deletedMessageMode = normalizeDeletedMode(msg['deletedMessageMode']);
+        _changed();
       case 'member_kicked':
         _onKicked(msg);
       case 'message_deleted':
@@ -360,6 +368,7 @@ class RoomController extends ChangeNotifier {
       if (roomName is String && roomName.isNotEmpty) name = roomName;
       store.rememberRoom(roomId, name).catchError((_) {});
       isOwner = msg['isOwner'] == true;
+      deletedMessageMode = normalizeDeletedMode(msg['deletedMessageMode']);
 
       joinState = JoinState.joined;
       joinError = null;
@@ -1407,6 +1416,13 @@ class RoomController extends ChangeNotifier {
   }
 
   bool renameRoom(String newName) => _ownerSend({'type': 'rename_room', 'newName': newName.trim()});
+
+  /// Owner only: how deleted messages look for everyone in this room.
+  bool setDeletedMessageMode(String mode) =>
+      _ownerSend({'type': 'set_room_settings', 'deletedMessageMode': normalizeDeletedMode(mode)});
+
+  /// Anything other than 'hide' is the default, 'placeholder'.
+  static String normalizeDeletedMode(Object? value) => value == 'hide' ? 'hide' : 'placeholder';
 
   bool kickMember(String clientId) => _ownerSend({'type': 'kick_member', 'targetClientId': clientId});
 

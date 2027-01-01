@@ -19,6 +19,7 @@ dependencies:
   path: ^1.9.0
   url_launcher: ^6.3.0
   file_picker: ^8.1.7
+  window_manager: ^0.5.0
 
 dev_dependencies:
   flutter_test:

@@ -845,3 +845,54 @@ test('a file transfer can be cancelled, and ends when its sender leaves', async 
   assert.equal(left.reason, 'sender left');
 });
 
+test('deleted message mode: starts as placeholder, only the owner can change it, and everyone is told', async () => {
+  const owner = await joinAs('ModeOwner');
+  const { roomId, ownerToken } = await createOwnedRoom(owner);
+  const guest = await joinAs('ModeGuest');
+  send(guest.ws, { type: 'join_room', roomId, publicKey: guest.publicKey });
+  const joined = await next(guest.ws, 'room_joined');
+  assert.equal(joined.deletedMessageMode, 'placeholder');
+  await next(owner.ws, 'member_joined');
+
+  // A member cannot change it, and gets a clear error.
+  send(guest.ws, { type: 'set_room_settings', roomId, deletedMessageMode: 'hide' });
+  assert.match((await next(guest.ws, 'error')).message, /Only the room owner/);
+
+  // The owner token is required even from the owner's own connection.
+  send(owner.ws, { type: 'set_room_settings', roomId, deletedMessageMode: 'hide' });
+  assert.match((await next(owner.ws, 'error')).message, /Only the room owner/);
+
+  // Unknown values are refused.
+  send(owner.ws, { type: 'set_room_settings', roomId, ownerToken, deletedMessageMode: 'shred' });
+  assert.match((await next(owner.ws, 'error')).message, /Invalid deleted message mode/);
+
+  // The owner's change reaches every member of the room.
+  send(owner.ws, { type: 'set_room_settings', roomId, ownerToken, deletedMessageMode: 'hide' });
+  const toGuest = await next(guest.ws, 'room_settings_updated');
+  assert.deepEqual(toGuest, { type: 'room_settings_updated', roomId, deletedMessageMode: 'hide' });
+  await next(owner.ws, 'room_settings_updated');
+
+  // New joiners and the room list see the new value.
+  const late = await joinAs('ModeLate');
+  send(late.ws, { type: 'join_room', roomId, publicKey: late.publicKey });
+  assert.equal((await next(late.ws, 'room_joined')).deletedMessageMode, 'hide');
+  send(late.ws, { type: 'list_rooms' });
+  const list = await next(late.ws, 'rooms');
+  assert.equal(list.rooms.find((r) => r.id === roomId).deletedMessageMode, 'hide');
+
+  [owner, guest, late].forEach((x) => x.ws.close());
+});
+
+test('deleted message mode is kept per room: another room is not changed', async () => {
+  const owner = await joinAs('PerRoomOwner');
+  const first = await createOwnedRoom(owner, 'first');
+  // Change it while the owner is still in this room (creating another room leaves it).
+  send(owner.ws, { type: 'set_room_settings', roomId: first.roomId, ownerToken: first.ownerToken, deletedMessageMode: 'hide' });
+  await next(owner.ws, 'room_settings_updated');
+  const second = await createOwnedRoom(owner, 'second');
+
+  const other = await joinAs('PerRoomOther');
+  send(other.ws, { type: 'join_room', roomId: second.roomId, publicKey: other.publicKey });
+  assert.equal((await next(other.ws, 'room_joined')).deletedMessageMode, 'placeholder');
+  [owner, other].forEach((x) => x.ws.close());
+});

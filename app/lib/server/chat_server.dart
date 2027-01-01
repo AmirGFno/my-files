@@ -28,6 +28,8 @@ const int _fileChunkMin = 256 * 1024;
 const int _fileChunkMax = 512 * 1024;
 const int _fileFrameTag = 0x46;
 const int _fileFrameHeader = 1 + 16 + 4;
+// How members see deleted messages; set per room by its owner (same as server/index.js).
+const List<String> _deletedMessageModes = ['placeholder', 'hide'];
 const int _fileChunkOverhead = 12 + 16;
 const int _maxTransfersPerClient = 2;
 const int _maxFileMetaChars = 4096;
@@ -116,6 +118,7 @@ class _Room {
   List<Map<String, dynamic>> messages = [];
   final Set<String> deletedMessageIds = {};
   final Map<String, _Transfer> transfers = {};
+  String deletedMessageMode = 'placeholder';
 }
 
 /// The chat host. Create it, then call [start]; call [stop] to close everything.
@@ -294,6 +297,25 @@ class ChatServer {
         _rooms.remove(room.id);
         _rememberDeletedRoom(room.id);
         return _broadcastAll({'type': 'room_deleted', 'roomId': room.id});
+      }
+
+      case 'set_room_settings': {
+        // Owner only. Applies to every member of the room, and is announced to them.
+        final room = _rooms[data['roomId']];
+        if (room == null) return _sendError(client, 'Room not found');
+        if (!_isOwnerToken(room, data['ownerToken'])) {
+          return _sendError(client, 'Only the room owner can do this');
+        }
+        final mode = data['deletedMessageMode'];
+        if (mode is! String || !_deletedMessageModes.contains(mode)) {
+          return _sendError(client, 'Invalid deleted message mode');
+        }
+        room.deletedMessageMode = mode;
+        return _broadcastToRoom(room, {
+          'type': 'room_settings_updated',
+          'roomId': room.id,
+          'deletedMessageMode': room.deletedMessageMode,
+        });
       }
 
       case 'rename_room': {
@@ -747,6 +769,7 @@ class ChatServer {
         'name': room.name,
         'memberCount': room.members.length,
         'ownerId': room.ownerId,
+        'deletedMessageMode': room.deletedMessageMode,
       };
 
   Map<String, dynamic> _memberPublicView(_Room room, _Member member) => {
@@ -766,6 +789,7 @@ class ChatServer {
         'members': room.members.values.map((m) => _memberPublicView(room, m)).toList(),
         'history': room.messages,
         'deletedMessageIds': room.deletedMessageIds.toList(),
+        'deletedMessageMode': room.deletedMessageMode,
       };
 
   /// The online member who answers a history request: the owner when online,

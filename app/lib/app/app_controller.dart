@@ -105,9 +105,6 @@ class AppController extends ChangeNotifier {
   /// Keep file contents on this device (chat settings). Default: on.
   bool saveFilesLocally = true;
 
-  /// 'placeholder' or 'remove' (chat settings). Default: placeholder.
-  String deletedDisplay = 'placeholder';
-
   Future<void> init() async {
     final saved = await _store.load();
     theme = saved.theme;
@@ -115,7 +112,6 @@ class AppController extends ChangeNotifier {
     S.setLanguage(language);
     font = await _store.loadFont();
     saveFilesLocally = await _store.loadSaveFilesLocally();
-    deletedDisplay = await _store.loadDeletedDisplay();
     for (final t in const ['hacker', 'clean', 'bluepink', 'mono', 'normaldark']) {
       final bg = await _store.loadChatBackground(t);
       if (bg != null) chatBackgrounds[t] = bg;
@@ -312,12 +308,6 @@ class AppController extends ChangeNotifier {
   Future<void> setSaveFilesLocally(bool value) async {
     saveFilesLocally = value;
     await _store.saveSaveFilesLocally(value);
-    notifyListeners();
-  }
-
-  Future<void> setDeletedDisplay(String value) async {
-    deletedDisplay = value == 'remove' ? 'remove' : 'placeholder';
-    await _store.saveDeletedDisplay(deletedDisplay);
     notifyListeners();
   }
 

@@ -8,6 +8,7 @@ import '../theme/palette.dart';
 import '../widgets/app_background.dart';
 import '../widgets/chat_backgrounds.dart';
 import '../widgets/local_address_card.dart';
+import '../widgets/window_controls.dart';
 
 /// Server address, name, theme and language.
 ///
@@ -73,6 +74,7 @@ class _ConfigScreenState extends State<ConfigScreen> {
       appBar: AppBar(
         flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
         title: Text(S.t(widget.isSetup ? 'setupTitle' : 'settingsTitle')),
+        actions: [WindowControls(palette: p)],
       ),
       body: AppBackground(
         child: SafeArea(
@@ -111,20 +113,8 @@ class _ConfigScreenState extends State<ConfigScreen> {
                       ],
                       const SizedBox(height: 20),
                       Text(S.t('themeLabel'), style: TextStyle(color: p.textMuted)),
-                      const SizedBox(height: 6),
-                      SegmentedButton<String>(
-                        segments: [
-                          ButtonSegment(value: 'hacker', label: Text(S.t('themeHacker')), icon: const Icon(Icons.terminal)),
-                          ButtonSegment(value: 'clean', label: Text(S.t('themeClean')), icon: const Icon(Icons.wb_sunny_outlined)),
-                          ButtonSegment(value: 'bluepink', label: Text(S.t('themeBluePink')), icon: const Icon(Icons.favorite_outline)),
-                          ButtonSegment(value: 'mono', label: Text(S.t('themeMono')), icon: const Icon(Icons.contrast)),
-                          ButtonSegment(value: 'normaldark', label: Text(S.t('themeNormalDark')), icon: const Icon(Icons.dark_mode_outlined)),
-                        ],
-                        selected: {app.theme},
-                        onSelectionChanged: (selection) {
-                          app.setTheme(selection.first);
-                        },
-                      ),
+                      const SizedBox(height: 8),
+                      _ThemePicker(app: app),
                       const SizedBox(height: 16),
                       Text(S.t('languageLabel'), style: TextStyle(color: p.textMuted)),
                       const SizedBox(height: 6),
@@ -172,17 +162,6 @@ class _ConfigScreenState extends State<ConfigScreen> {
                         title: Text(S.t('saveFilesLocally'), style: TextStyle(color: p.text)),
                         value: app.saveFilesLocally,
                         onChanged: (v) => app.setSaveFilesLocally(v),
-                      ),
-                      const SizedBox(height: 6),
-                      _PickerRow(
-                        label: S.t('deletedDisplayLabel'),
-                        value: app.deletedDisplay,
-                        options: {
-                          'placeholder': S.t('deletedPlaceholder'),
-                          'remove': S.t('deletedRemove'),
-                        },
-                        palette: p,
-                        onChanged: app.setDeletedDisplay,
                       ),
                       const SizedBox(height: 24),
                       FilledButton(
@@ -286,6 +265,129 @@ class _PickerRow extends StatelessWidget {
         onChanged: (next) {
           if (next != null) onChanged(next);
         },
+      ),
+    );
+  }
+}
+
+/// Theme choice as cards. Each card shows the theme's own colours and its full
+/// name. Cards are at least ~150 px wide, so names wrap between words only and
+/// never break inside a word, in narrow windows and on phones.
+class _ThemePicker extends StatelessWidget {
+  const _ThemePicker({required this.app});
+
+  final AppController app;
+
+  static const _themes = <(String, IconData, String)>[
+    ('hacker', Icons.terminal, 'themeHacker'),
+    ('clean', Icons.wb_sunny_outlined, 'themeClean'),
+    ('bluepink', Icons.favorite_outline, 'themeBluePink'),
+    ('mono', Icons.contrast, 'themeMono'),
+    ('normaldark', Icons.dark_mode_outlined, 'themeNormalDark'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 8.0;
+        final columns = (constraints.maxWidth / 150).floor().clamp(2, 5);
+        final cardWidth = (constraints.maxWidth - gap * (columns - 1)) / columns;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final (id, icon, labelKey) in _themes)
+              SizedBox(
+                width: cardWidth,
+                child: _ThemeCard(
+                  icon: icon,
+                  label: S.t(labelKey),
+                  preview: Palette.of(id),
+                  current: app.palette,
+                  selected: app.theme == id,
+                  onTap: () => app.setTheme(id),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _ThemeCard extends StatelessWidget {
+  const _ThemeCard({
+    required this.icon,
+    required this.label,
+    required this.preview,
+    required this.current,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Palette preview;
+  final Palette current;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            decoration: BoxDecoration(
+              color: preview.bg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: selected ? current.accent : preview.border,
+                width: selected ? 2 : 1,
+              ),
+              boxShadow: selected ? [BoxShadow(color: current.glow, blurRadius: 10)] : null,
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(color: preview.card, shape: BoxShape.circle),
+                  child: Icon(icon, size: 16, color: preview.accent),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 2,
+                    softWrap: true,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: preview.text,
+                      fontSize: 13,
+                      height: 1.25,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+                if (selected) ...[
+                  const SizedBox(width: 4),
+                  Icon(Icons.check, size: 16, color: preview.accent),
+                ],
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

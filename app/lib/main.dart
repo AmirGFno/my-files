@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'app/app_controller.dart';
 import 'i18n/strings.dart';
@@ -7,8 +10,23 @@ import 'screens/config_screen.dart';
 import 'screens/connecting_screen.dart';
 import 'screens/rooms_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isWindows) {
+    // No Windows title bar: the app header is the title bar (see WindowDragArea).
+    await windowManager.ensureInitialized();
+    const options = WindowOptions(
+      size: Size(1000, 700),
+      minimumSize: Size(360, 520),
+      center: true,
+      title: 'Local chat',
+      titleBarStyle: TitleBarStyle.hidden,
+    );
+    await windowManager.waitUntilReadyToShow(options, () async {
+      await windowManager.show();
+      await windowManager.focus();
+    });
+  }
   runApp(const LocalChatApp());
 }
 

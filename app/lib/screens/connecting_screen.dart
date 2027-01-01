@@ -5,6 +5,7 @@ import '../i18n/strings.dart';
 import '../theme/palette.dart';
 import '../widgets/app_background.dart';
 import '../widgets/local_address_card.dart';
+import '../widgets/window_controls.dart';
 import 'config_screen.dart';
 
 /// Shown on later launches while connecting, and after a dropped or failed
@@ -22,6 +23,7 @@ class ConnectingScreen extends StatelessWidget {
       appBar: AppBar(
         flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
         title: Text(S.t('appTitle')),
+        actions: [WindowControls(palette: AppScope.of(context).palette)],
       ),
       body: AppBackground(
         child: SafeArea(

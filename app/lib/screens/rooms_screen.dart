@@ -6,6 +6,7 @@ import '../app/app_controller.dart';
 import '../i18n/strings.dart';
 import '../theme/palette.dart';
 import '../widgets/app_background.dart';
+import '../widgets/window_controls.dart';
 import 'chat_screen.dart';
 import 'config_screen.dart';
 
@@ -173,10 +174,12 @@ class _RoomsScreenState extends State<RoomsScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(S.t('roomsTitle')),
+            Text(S.t('roomsTitle'), maxLines: 1, overflow: TextOverflow.ellipsis),
             if (app.localAddress != null)
               Text(
                 app.localAddress!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 textDirection: TextDirection.ltr,
                 style: TextStyle(fontSize: 12, color: p.textMuted),
               ),
@@ -202,6 +205,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
             icon: const Icon(Icons.logout),
             onPressed: app.disconnectByUser,
           ),
+          WindowControls(palette: p),
         ],
       ),
       body: AppBackground(
