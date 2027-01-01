@@ -57,6 +57,8 @@ jobs:
           for p in server/node_modules server/data app/build app/.dart_tool app/android app/windows; do
             rm -rf "${STAGE:?}/$p"
           done
+          # This transfer workflow stays in my-files only.
+          rm -f "$STAGE/.github/workflows/transfer-to-local-chat.yml"
           # Hard stop on anything large: a mirror must not carry binaries.
           big=$(find "$STAGE" -type f -size +20M -print)
           if [ -n "$big" ]; then
