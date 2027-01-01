@@ -371,6 +371,7 @@ class _ThemePicker extends StatelessWidget {
     ('mono', Icons.contrast, 'themeMono'),
     ('normaldark', Icons.dark_mode_outlined, 'themeNormalDark'),
     ('neonlight', Icons.light_mode_outlined, 'themeNeonLight'),
+    ('glass', Icons.blur_on, 'themeGlass'),
   ];
 
   @override

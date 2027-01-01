@@ -15,6 +15,7 @@ import '../services/room_controller.dart';
 import '../theme/palette.dart';
 import 'chat_room_menus.dart';
 import '../widgets/chat_backgrounds.dart';
+import '../widgets/glass.dart';
 import '../widgets/linked_text.dart';
 import '../widgets/status_dot.dart';
 import '../widgets/window_controls.dart';
@@ -1076,8 +1077,11 @@ class _ChatScreenState extends State<ChatScreen> {
           : null,
       // The composer is the bottom bar: it must rise with the keyboard, not hide behind it.
       resizeToAvoidBottomInset: true,
-      bottomNavigationBar: Material(
+      bottomNavigationBar: GlassFill(
+        palette: p,
         color: p.surface,
+        child: Material(
+        color: Colors.transparent,
         child: SafeArea(
           top: false,
           child: Padding(
@@ -1170,6 +1174,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
         ),
+      ),
       ),
     ),
   );

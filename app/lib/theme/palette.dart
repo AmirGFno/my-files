@@ -24,6 +24,8 @@ class Palette {
     required this.glow,
     required this.scrim,
     required this.onScrim,
+    this.backgroundGradient,
+    this.blur = 0.0,
   });
 
   /// Neon terminal look: black/green, monospace font, glow and scan lines.
@@ -87,6 +89,36 @@ class Palette {
   /// Dark overlay behind full-screen images, and the icon colour on it.
   final Color scrim;
   final Color onScrim;
+
+  /// Screen background gradient (glass). Null means a plain [bg] colour.
+  final List<Color>? backgroundGradient;
+
+  /// Blur radius for frosted panels. 0 means no blur (solid panels).
+  final double blur;
+
+  /// Frosted glass: a soft gradient behind everything and blurred, translucent
+  /// panels (real BackdropFilter). Text stays dark for contrast on the light glass.
+  static const glass = Palette(
+    dark: false,
+    fontFamily: null,
+    bg: Color(0xFFE6ECFB),
+    surface: Color(0xD9FFFFFF),
+    card: Color(0xB8FFFFFF),
+    border: Color(0x99FFFFFF),
+    accent: Color(0xFF4F46E5),
+    accentSoft: Color(0xFF0EA5E9),
+    text: Color(0xFF111827),
+    textMuted: Color(0xFF4B5563),
+    bubbleMine: Color(0xCCDDE4FF),
+    bubbleOther: Color(0xB8FFFFFF),
+    danger: Color(0xFFDC2626),
+    onAccent: Color(0xFFFFFFFF),
+    glow: Color(0x334F46E5),
+    scrim: Color(0x8A111827),
+    onScrim: Color(0xFFFFFFFF),
+    backgroundGradient: [Color(0xFFB8C6FF), Color(0xFFE9D5FF), Color(0xFFBAE6FD), Color(0xFFFBCFE8)],
+    blur: 16.0,
+  );
 
   /// Soft and feminine: blush-pink accents with sky-blue companions on a
   /// powder background. Rounded, gentle shadows.
@@ -186,6 +218,8 @@ class Palette {
         return normalDark;
       case 'neonlight':
         return neonLight;
+      case 'glass':
+        return glass;
       default:
         return clean;
     }

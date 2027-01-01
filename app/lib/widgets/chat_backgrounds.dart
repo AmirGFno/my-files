@@ -13,6 +13,8 @@ const List<String> kBluePinkBackgrounds = ['gradient', 'shapes', 'dots', 'grid',
 const List<String> kMonoBackgrounds = ['grid', 'dots', 'plain'];
 /// Normal dark: calm patterns in the slate and sky-blue palette.
 const List<String> kNormalDarkBackgrounds = ['dots', 'grid', 'gradient', 'shapes', 'plain'];
+/// Glass: the gradient is the background already, so patterns are optional.
+const List<String> kGlassBackgrounds = ['plain', 'dots', 'shapes'];
 
 /// Light neon: thin cyan and violet line patterns on cream.
 const List<String> kNeonLightBackgrounds = ['circuit', 'grid', 'dots', 'plain'];
@@ -30,6 +32,8 @@ List<String> backgroundsFor(String theme) {
       return kNormalDarkBackgrounds;
     case 'neonlight':
       return kNeonLightBackgrounds;
+    case 'glass':
+      return kGlassBackgrounds;
     default:
       return kCleanBackgrounds;
   }
@@ -86,7 +90,19 @@ class _ChatBackgroundState extends State<ChatBackground> with SingleTickerProvid
     final p = widget.palette;
     return Stack(
       children: [
-        Positioned.fill(child: ColoredBox(color: p.bg)),
+        Positioned.fill(
+          child: p.backgroundGradient == null
+              ? ColoredBox(color: p.bg)
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: p.backgroundGradient!,
+                    ),
+                  ),
+                ),
+        ),
         Positioned.fill(
           child: IgnorePointer(
             child: RepaintBoundary(
