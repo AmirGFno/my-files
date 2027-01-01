@@ -1,8 +1,12 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { randomBytes } = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { randomBytes, hkdfSync, createCipheriv, createPrivateKey, createPublicKey, diffieHellman, webcrypto } = require('crypto');
 const WebSocket = require('ws');
 const { createChatServer } = require('../index.js');
+const { buildGuestPage, dartSource, DART_OUT } = require('../scripts/build-guest-page.js');
 
 const PORT = 18080 + Math.floor(Math.random() * 1000);
 const URL = `ws://127.0.0.1:${PORT}`;
@@ -32,9 +36,9 @@ after(() => {
 });
 
 /** Opens a client that buffers every incoming message. */
-function connect(url = URL) {
+function connect(url = URL, options = {}) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(url, options);
     openClients.push(ws);
     ws.inbox = [];
     ws.waiters = [];
@@ -1006,4 +1010,106 @@ test('user code: invalid values are ignored', async () => {
     assert.equal(joined.members[0].userCode, null, `rejected: ${JSON.stringify(bad)}`);
     client.ws.close();
   }
+});
+
+// ---------------------------------------------------------------- guest web page
+
+test('guest page: plain HTTP on the same port; other paths are 404', async () => {
+  const res = await fetch(`http://127.0.0.1:${PORT}/`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/html/);
+  assert.match(res.headers.get('content-security-policy'), /connect-src 'self' ws: wss:/);
+  const html = await res.text();
+  assert.match(html, /Local chat/);
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/nope`)).status, 404);
+});
+
+test('guest page: the committed guest.html and the Dart copy match the sources', () => {
+  const html = buildGuestPage();
+  const served = fs.readFileSync(path.join(__dirname, '..', 'web', 'guest.html'), 'utf8');
+  assert.equal(served, html, 'run: node scripts/build-guest-page.js');
+  const dart = fs.readFileSync(DART_OUT, 'utf8');
+  assert.equal(dart, dartSource(html), 'run: node scripts/build-guest-page.js');
+});
+
+test('guest web client: browser connections may chat but not manage rooms', async () => {
+  const owner = await joinAs('WebOwner');
+  const { roomId, ownerToken } = await createOwnedRoom(owner);
+  const guest = await connect(URL, { headers: { Origin: 'http://192.168.1.5:8080' } });
+  send(guest, { type: 'join', name: 'WebGuest', publicKey: publicKey() });
+  const guestWelcome = await next(guest, 'welcome');
+  send(guest, { type: 'join_room', roomId, publicKey: publicKey() });
+  await next(guest, 'room_joined');
+  await next(owner.ws, 'member_joined');
+
+  const blocked = [
+    { type: 'delete_room', roomId, ownerToken },
+    { type: 'rename_room', roomId, name: 'x' },
+    { type: 'set_room_settings', roomId, ownerToken, roomIcon: 'star' },
+    { type: 'kick_member', roomId, clientId: owner.clientId },
+    { type: 'delete_message', roomId, messageId: 'x' },
+  ];
+  for (const msg of blocked) {
+    send(guest, msg);
+    assert.match((await next(guest, 'error')).message, /Guests cannot manage rooms/, msg.type);
+  }
+
+  // Chat still works for the guest.
+  send(guest, { type: 'message', roomId, ...envelope({ id: 'web-1' }) });
+  const got = await next(owner.ws, 'message', (m) => m.id === 'web-1');
+  assert.equal(got.senderId, guestWelcome.clientId);
+  guest.close();
+  owner.ws.close();
+});
+
+test('guest web client: the app (no Origin) can still delete its room', async () => {
+  const owner = await joinAs('NoOriginOwner');
+  const { roomId, ownerToken } = await createOwnedRoom(owner);
+  send(owner.ws, { type: 'delete_room', roomId, ownerToken });
+  assert.equal((await next(owner.ws, 'room_deleted')).roomId, roomId);
+  owner.ws.close();
+});
+
+test('guest crypto: X25519, HKDF-SHA256 and AES-256-GCM match Node\'s standard implementations', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'web', 'vendor.js'), 'utf8');
+  const sandbox = { crypto: webcrypto };
+  vm.runInNewContext(src, sandbox);
+  const C = sandbox.LocalChatCrypto;
+
+  const seed = new Uint8Array(randomBytes(32));
+  const peerPub = C.x25519.getPublicKey(new Uint8Array(randomBytes(32)));
+  const shared = C.x25519.getSharedSecret(seed, peerPub);
+
+  // The same keys through Node's own X25519 (PKCS#8 / SPKI wrappers around the raw bytes).
+  const priv = createPrivateKey({
+    key: Buffer.concat([Buffer.from('302e020100300506032b656e04220420', 'hex'), Buffer.from(seed)]),
+    format: 'der',
+    type: 'pkcs8',
+  });
+  const pub = createPublicKey({
+    key: Buffer.concat([Buffer.from('302a300506032b656e032100', 'hex'), Buffer.from(peerPub)]),
+    format: 'der',
+    type: 'spki',
+  });
+  const nodeShared = diffieHellman({ privateKey: priv, publicKey: pub });
+  assert.deepEqual(Buffer.from(shared), nodeShared);
+
+  // HKDF with the info string the app uses. An empty salt means zeros, the same in both.
+  const info = Buffer.from('local-chat/room-key-wrap/v1|room-1');
+  const nodeKey = Buffer.from(hkdfSync('sha256', nodeShared, Buffer.alloc(0), info, 32));
+  const key = C.hkdf(C.sha256, shared, undefined, new Uint8Array(info), 32);
+  assert.deepEqual(Buffer.from(key), nodeKey);
+
+  // AES-256-GCM with a 12-byte IV, AAD bound to the message, 16-byte tag at the end.
+  const iv = randomBytes(12);
+  const aad = Buffer.from('msg|room-1|sender|123');
+  const plain = Buffer.from('{"v":1,"text":"hi"}');
+  const cipher = createCipheriv('aes-256-gcm', nodeKey, iv);
+  cipher.setAAD(aad);
+  const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const out = C.gcm(key, new Uint8Array(iv), new Uint8Array(aad)).encrypt(new Uint8Array(plain));
+  assert.deepEqual(Buffer.from(out), Buffer.concat([ct, tag]));
+  const back = C.gcm(key, new Uint8Array(iv), new Uint8Array(aad)).decrypt(new Uint8Array(Buffer.concat([ct, tag])));
+  assert.deepEqual(Buffer.from(back), plain);
 });

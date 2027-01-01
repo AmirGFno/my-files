@@ -80,8 +80,8 @@ jobs:
           path: app/analyze.log
           if-no-files-found: warn
 
-      - name: Run chat server tests (WebSocket protocol)
-        run: flutter test test/chat_server_test.dart
+      - name: Run app tests (WebSocket protocol, guest page, LAN address, glass theme)
+        run: flutter test
 
   android:
     name: Android APK

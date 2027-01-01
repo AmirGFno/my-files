@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_chat/server/chat_server.dart';
+import 'package:local_chat/server/guest_page.dart';
 
 final Random _rnd = Random.secure();
 String _b64(int n) => base64Encode(List<int>.generate(n, (_) => _rnd.nextInt(256)));
@@ -575,6 +576,61 @@ void main() {
 
     await a.close();
     await b.close();
+  });
+
+  test('guest page: plain GET on the same port serves the page; other paths 404', () async {
+    final client = HttpClient();
+    try {
+      final res = await (await client.getUrl(Uri.parse('http://127.0.0.1:${server.boundPort}/'))).close();
+      expect(res.statusCode, 200);
+      expect(res.headers.contentType?.mimeType, 'text/html');
+      expect(res.headers.value('content-security-policy'), contains("connect-src 'self' ws: wss:"));
+      final body = await res.transform(utf8.decoder).join();
+      expect(body, contains('Local chat'));
+      expect(body, kGuestPageHtml);
+
+      final missing = await (await client.getUrl(Uri.parse('http://127.0.0.1:${server.boundPort}/nope'))).close();
+      expect(missing.statusCode, 404);
+      await missing.drain<void>();
+    } finally {
+      client.close(force: true);
+    }
+  });
+
+  test('guest web client: browser connections may chat but not manage rooms', () async {
+    final owner = await _join(server.boundPort, 'owner');
+    final room = await _createRoom(owner, 'guests');
+
+    final ws = await WebSocket.connect(
+      'ws://127.0.0.1:${server.boundPort}',
+      headers: {'origin': 'http://192.168.1.5:8080'},
+    );
+    final guest = _Client(ws, _publicKey());
+    guest.send({'type': 'join', 'name': 'WebGuest', 'publicKey': guest.publicKey});
+    final welcome = await guest.next('welcome');
+    guest.clientId = welcome['clientId'] as String;
+    guest.send({'type': 'join_room', 'roomId': room.roomId, 'publicKey': guest.publicKey});
+    await guest.next('room_joined');
+    await owner.next('member_joined');
+
+    final blocked = <Map<String, dynamic>>[
+      {'type': 'delete_room', 'roomId': room.roomId, 'ownerToken': room.ownerToken},
+      {'type': 'rename_room', 'roomId': room.roomId, 'name': 'x'},
+      {'type': 'set_room_settings', 'roomId': room.roomId, 'ownerToken': room.ownerToken, 'roomIcon': 'star'},
+      {'type': 'kick_member', 'roomId': room.roomId, 'clientId': owner.clientId},
+      {'type': 'delete_message', 'roomId': room.roomId, 'messageId': 'x'},
+    ];
+    for (final msg in blocked) {
+      guest.send(msg);
+      expect((await guest.next('error'))['message'], contains('Guests cannot manage rooms'), reason: '${msg['type']}');
+    }
+
+    // Chat still works for a guest.
+    guest.send({'type': 'message', 'roomId': room.roomId, ..._envelope('web-1')});
+    final got = await owner.next('message', (m) => m['id'] == 'web-1');
+    expect(got['senderId'], guest.clientId);
+    await guest.close();
+    await owner.close();
   });
 }
 

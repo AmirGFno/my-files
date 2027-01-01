@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { randomUUID, randomBytes, timingSafeEqual } = require('crypto');
+const http = require('http');
 const { WebSocketServer } = require('ws');
 
 const PROTOCOL_VERSION = 3;
@@ -95,6 +96,19 @@ function saveTombstones(file, ids) {
   fs.renameSync(tmp, file);
 }
 
+// Management commands a browser guest may not send (see the guest page).
+const GUEST_BLOCKED_TYPES = new Set(['delete_room', 'set_room_settings', 'rename_room', 'kick_member', 'delete_message']);
+
+// The guest page is built from server/web by scripts/build-guest-page.js.
+const GUEST_PAGE_HTML = fs.readFileSync(path.join(__dirname, 'web', 'guest.html'), 'utf8');
+const GUEST_PAGE_HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8',
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy':
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'none'; base-uri 'none'; form-action 'none'",
+};
+
 function createChatServer({
   port = 8080,
   host = '0.0.0.0',
@@ -126,7 +140,28 @@ function createChatServer({
     }
   }
 
-  const wss = new WebSocketServer({ port, host, maxPayload: MAX_WS_PAYLOAD_BYTES });
+  // One HTTP port: plain GET serves the guest web page, and WebSocket upgrades
+  // go to the WebSocket server. The two never clash.
+  const httpServer = http.createServer(onHttpRequest);
+  const wss = new WebSocketServer({ server: httpServer, maxPayload: MAX_WS_PAYLOAD_BYTES });
+  httpServer.on('error', (err) => wss.emit('error', err));
+  httpServer.listen(port, host);
+  // Closing the chat server also closes the HTTP port (the tests and the app rely on it).
+  const closeWss = wss.close.bind(wss);
+  wss.close = (cb) => {
+    closeWss();
+    httpServer.close(cb);
+  };
+
+  function onHttpRequest(req, res) {
+    const route = (req.url || '/').split('?')[0];
+    if (req.method === 'GET' && (route === '/' || route === '/guest')) {
+      res.writeHead(200, GUEST_PAGE_HEADERS);
+      return res.end(GUEST_PAGE_HTML);
+    }
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+  }
 
   function send(ws, payload) {
     if (ws.readyState === ws.OPEN) {
@@ -300,7 +335,10 @@ function createChatServer({
     // Send small frames right away instead of waiting to batch them (Nagle).
     req.socket.setNoDelay(true);
     const clientId = randomUUID();
-    clients.set(clientId, { ws, name: null, publicKey: null, roomId: null, userCode: null });
+    // A browser always sends Origin on a WebSocket connection; the app does not.
+    // Browser connections are guests: they may chat but not manage rooms.
+    const browser = req.headers.origin !== undefined;
+    clients.set(clientId, { ws, name: null, publicKey: null, roomId: null, userCode: null, browser });
 
     ws.on('message', (raw, isBinary) => {
       if (isBinary) return handleFileChunk(ws, clientId, Buffer.from(raw));
@@ -333,6 +371,9 @@ function createChatServer({
 
       if (!client.name) {
         return sendError(ws, 'Join first');
+      }
+      if (client.browser && GUEST_BLOCKED_TYPES.has(data.type)) {
+        return sendError(ws, 'Guests cannot manage rooms');
       }
 
       switch (data.type) {
