@@ -52,7 +52,11 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Stop polling while the app is in the background.
     _visible = state == AppLifecycleState.resumed;
-    _visible ? _startTimer() : _stopTimer();
+    if (_visible) {
+      _startTimer();
+    } else {
+      _stopTimer();
+    }
   }
 
   /// Polls the host only while this screen is the visible route.
@@ -71,10 +75,12 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
 
   void _tick() {
     if (!mounted || !_visible) return;
+    // A room is open on top of this list: pause until it is popped.
     if (ModalRoute.of(context)?.isCurrent != true) {
       _stopTimer();
       return;
     }
+    if (_timer == null) _startTimer();
     if (_app.phase != Phase.connected) return;
     _refresh();
   }
@@ -140,11 +146,15 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
 
   Future<void> _openRoom(String id, String name) async {
     if (!mounted) return;
+    // Pause polling while the room is open; it restarts once we are back here.
+    _stopTimer();
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => ChatScreen(roomId: id, roomName: name)),
     );
+    if (!mounted) return;
     // Member counts may have changed while we were inside.
-    if (mounted) _refresh();
+    _refresh();
+    _startTimer();
   }
 
   /// Actions from the list ⋮ menu: open, leave (this device only), delete (owner).
