@@ -57,6 +57,18 @@ jobs:
           code=${PIPESTATUS[0]}
           # Same output in the job summary, so it can be read on the run page.
           { echo '## flutter analyze'; echo '```'; cat analyze.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # One GitHub annotation per analyzer finding (readable via the checks API).
+          python3 - analyze.log <<'PY'
+          import re, sys
+          for line in open(sys.argv[1], encoding='utf-8', errors='replace'):
+              m = re.match(r'\s*(error|warning|info) •(.*?)• (\S+?):(\d+):(\d+) •\s*(\S*)', line)
+              if not m:
+                  continue
+              level, msg, path, ln, col, rule = m.groups()
+              kind = {'error': 'error', 'warning': 'warning'}.get(level, 'notice')
+              msg = (msg.strip() + ' [' + rule + ']').replace('%', '%25').replace('\r', '').replace('\n', ' ')
+              print(f"::{kind} file=app/{path},line={ln},col={col}::{msg}")
+          PY
           exit "$code"
 
       - name: Upload analyzer log
